@@ -8,6 +8,7 @@ import { setBaseDir, ensureDirs, saveDevices, loadDevices } from "../lib/store.j
 import { tuyaPropertyDriver } from "../lib/properties.js";
 import { tuyaDriver } from "../lib/commands.js";
 import { pollTuyaOnce, tuyaPollDriver } from "../lib/tuya-poll.js";
+import { TuyaUnreachable } from "../lib/tuya.js";
 
 const TUYA = { driver: "tuya", deviceId: "dev1", ip: "192.0.2.10", version: "3.5", dp: 1 };
 const GHOST = { driver: "tuya", deviceId: "ghost", dp: 1 };
@@ -131,13 +132,23 @@ describe("PUT on for a tuya gang", () => {
 
   it("LAN timeout on a write maps to 503", async () => {
     saveDevices({ "seed-switch-1": TUYA });
-    tuyaPropertyDriver.set = async () => { throw new Error("Tuya 192.0.2.10 timed out"); };
+    tuyaPropertyDriver.set = async () => { throw new TuyaUnreachable("192.0.2.10"); };
     const server = await svc.listen();
     const res = await request(server, "/things/seed-switch-1/properties/on", {
       method: "PUT", body: { value: true },
     });
     assert.equal(res.status, 503);
     assert.equal(res.body.error, "unreachable");
+  });
+
+  it("other device errors stay 500", async () => {
+    saveDevices({ "seed-switch-1": TUYA });
+    tuyaPropertyDriver.set = async () => { throw new Error("Tuya device returned error code 1"); };
+    const server = await svc.listen();
+    const res = await request(server, "/things/seed-switch-1/properties/on", {
+      method: "PUT", body: { value: true },
+    });
+    assert.equal(res.status, 500);
   });
 });
 
@@ -162,6 +173,7 @@ describe("tuya polling", () => {
     const { status } = await request(server, "/things/seed-switch-1/actions/toggle", { method: "POST" });
     assert.equal(status, 204);
     assert.equal(setCalls[0].value, false);
+    assert.equal(svc.cache.get("seed-switch-1").on, false);
   });
 
   it("emits propertyChange when the DP changes", async () => {
@@ -180,6 +192,17 @@ describe("tuya polling", () => {
     statusResult = new Error("Tuya 192.0.2.10 timed out");
     await poll();
     assert.equal(svc.cache.get("seed-switch-1").on, true);
+  });
+
+  it("logs a missing secret once per thing without leaking the key", async () => {
+    saveDevices({ "ghost-gang": GHOST });
+    const lines = [];
+    mock.method(console, "error", (...args) => lines.push(args.join(" ")));
+    await poll();
+    await poll();
+    assert.equal(lines.length, 1);
+    assert.ok(lines[0].includes("ghost-gang"));
+    assert.ok(!lines[0].includes("0123456789abcdef"));
   });
 });
 
