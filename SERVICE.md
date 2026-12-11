@@ -10,7 +10,7 @@ PORT=8080 npm start               # custom port
 bit-server                        # if installed globally via npm link
 ```
 
-The service shares storage with the CLI (`~/.matter-cli/`). Devices paired via the CLI are immediately available to the service (restart required to pick up new devices).
+The service shares storage with the CLI (`~/.matter-cli/`). Matter devices paired via the CLI are available to the service after a restart; Tuya registry entries are re-read on every request and poll cycle, so gangs need no restart.
 
 ## Architecture
 
@@ -60,7 +60,7 @@ Property reads (`GET /things/:id/properties`) return instantly from this cache.
 
 Tuya entries carry `{driver: "tuya", deviceId, ip, version, dp}` and are polled every 5 seconds instead of subscribed. A poll that sees a different `on` value updates the cache and pushes an SSE event, so a wall or app change appears the same way a Matter report does. The poll skips a gang for 2 seconds after a command so a stale read cannot overwrite a fresh write.
 
-Gangs expose `on` only: any other property name reads as `404` and writes as `409`. Reads come from the cache: an unreachable switch keeps answering `200` with the last polled value, which may be stale, and a gang that has never polled has an empty cache (`{}` from the collection read, `404` for a named one). Only writes and the toggle action reach the switch, and those answer `503 unreachable` on a LAN timeout or a missing `secret.env` block, leaving the cache unchanged.
+Gangs expose `on` only: any other property name reads as `404` and writes as `409`. Reads come from the cache without dialing out: an unreachable switch keeps answering `200` with the last polled value, which may be stale, and a gang that has never polled has an empty cache (`{}` from the collection read, `404` for a named one). Only writes, the toggle action, and the background poll reach the switch over LAN, and writes answer `503 unreachable` on a LAN timeout or a missing `secret.env` block, leaving the cache unchanged.
 
 ## API Reference
 
@@ -266,7 +266,7 @@ The service and CLI share `~/.matter-cli/`:
 
 Tuya local keys never enter this directory. They live in a `secret.env` outside the checkout, pointed at by `TUYA_SECRETS` (`chmod 600`); without the variable the driver falls back to `secret.env` in the repo root.
 
-The service uses the same `devices.json` as the CLI. Devices paired via either interface are available to both (service restart required for new devices).
+The service uses the same `devices.json` as the CLI. Matter devices paired via either interface are available to both after a service restart; Tuya gangs need no restart.
 
 ## Shutdown
 

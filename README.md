@@ -72,6 +72,7 @@ Local keys live in a `secret.env` file outside the checkout, pointed at by `TUYA
 
 ```bash
 export TUYA_SECRETS=/home/me/.config/bit-o-matter/secret.env
+mkdir -p "$(dirname "$TUYA_SECRETS")"
 touch "$TUYA_SECRETS" && chmod 600 "$TUYA_SECRETS"
 ```
 
@@ -89,11 +90,11 @@ Without `TUYA_SECRETS` the driver falls back to `secret.env` in the repo root, w
 
 The registry `ip` and `version` win over the same fields in `secret.env` when both are present; the key always comes from `secret.env`. Keys never appear in logs, errors, or the registry. A gang whose device id has no secret block logs the thing id at startup and fails writes with `503 unreachable`.
 
-Reads never touch the device: `GET` serves the polled cache, so a switch that has become unreachable keeps answering `200` with the last polled value, which can be stale until the next successful poll. Only writes and the toggle action reach the switch, and those answer `503 unreachable` on a LAN timeout or a missing secret. A gang that has never polled has no cached `on` at all, so its named read is `404` until a poll succeeds.
+Reads never dial out: `GET` serves the polled cache, so a switch that has become unreachable keeps answering `200` with the last polled value, which can be stale until the next successful poll. Only writes, the toggle action, and the background poll reach the switch over LAN, and writes answer `503 unreachable` on a LAN timeout or a missing secret. A gang that has never polled has no cached `on` at all, so its named read is `404` until a poll succeeds.
 
 Reserve the switch addresses in your router. There is no subnet discovery in v1, so a changed lease means editing the registry; until it is updated, reads keep reporting the last polled value and writes fail with `503`.
 
-Provisioning a new switch needs its local key, which lives in the Tuya account's cloud data. Run a QR-login key extractor once, outside this service (`tuya-local-key` or an equivalent account-login tool; the account-free alternatives replace the key rather than recover it), then append the device block to `secret.env` and one registry entry per gang. Re-pairing a switch is the only reason to rerun it.
+Provisioning a new switch needs its local key, which lives in the Tuya account's cloud data. Run a QR-login key extractor once, outside this service ([tuya-local-key](https://github.com/vineetchoudhary/tuya-local-key) or an equivalent account-login tool; the account-free alternatives replace the key rather than recover it), then append the device block to `secret.env` and one registry entry per gang. Re-pairing a switch is the usual reason to rerun it; a key can also change if the device is reset or re-added.
 
 ### Manage devices
 
@@ -112,7 +113,7 @@ bit pair --verbose                # show matter.js debug logging
 
 ## Storage
 
-All state is stored in `~/.matter-cli/`:
+Most state is stored in `~/.matter-cli/`:
 
 | File | Contents |
 |------|----------|
