@@ -16,8 +16,11 @@ async function main() {
 
   const devices = loadDevices();
   if (Object.keys(devices).length > 0) {
-    console.log("Subscribing to devices...");
-    await subscribeAll(controller, svc.cache, devices, svc.updateCache);
+    // Detached: offline Matter peers retry via sustained subscriptions,
+    // and must never block boot or the Tuya poll below.
+    console.log("Subscribing to devices in the background...");
+    subscribeAll(controller, svc.cache, devices, svc.updateCache)
+      .catch((err) => console.error("subscription loop failed:", err.message));
   }
 
   const pollOptions = {
