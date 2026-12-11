@@ -11,9 +11,15 @@
  * This is the lightest viable way to script Matter devices.
  */
 
-import { ensureDirs, saveWifi, loadWifi } from "./lib/store.js";
+import { ensureDirs, saveWifi, loadWifi, loadDevices } from "./lib/store.js";
 import { getController } from "./lib/controller.js";
 import { pair, toggle, list, rename, remove, bleScan } from "./lib/commands.js";
+
+// Tuya things are driven over the LAN; only Matter needs the controller.
+async function controllerFor(name) {
+  const entry = loadDevices()[name];
+  return entry?.driver === "tuya" ? null : getController();
+}
 
 function usage() {
   console.log(`
@@ -72,13 +78,13 @@ async function main() {
 
       case "on":
         if (args.length !== 1) return usage();
-        controller = await getController();
+        controller = await controllerFor(args[0]);
         await toggle(controller, args[0], true);
         break;
 
       case "off":
         if (args.length !== 1) return usage();
-        controller = await getController();
+        controller = await controllerFor(args[0]);
         await toggle(controller, args[0], false);
         break;
 
@@ -93,7 +99,7 @@ async function main() {
 
       case "remove":
         if (args.length !== 1) return usage();
-        controller = await getController();
+        controller = await controllerFor(args[0]);
         await remove(controller, args[0]);
         break;
 
