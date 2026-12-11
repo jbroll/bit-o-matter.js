@@ -131,7 +131,9 @@ function fakeDevice(state) {
   return net.createServer((socket) => {
     state.connections++;
     state.open++;
+    state.sockets.add(socket);
     socket.on("close", () => {
+      state.sockets.delete(socket);
       state.open--;
       if (state.open === 0) for (const resolve of state.closeWaiters.splice(0)) resolve();
     });
@@ -163,7 +165,13 @@ function fakeDevice(state) {
             state.dps[dp] = value;
             state.received[dp] = value;
           }
-          if (state.statusOnlyControlAck) {
+          if (state.endlessNonAck) {
+            const interval = setInterval(() => {
+              if (socket.destroyed) return;
+              socket.write(responseFor(parsed.prefix, sequence, 8, { dps: state.dps }, key));
+            }, 20);
+            state.intervals.add(interval);
+          } else if (state.statusOnlyControlAck) {
             socket.write(responseFor(parsed.prefix, sequence, 8, { dps: state.dps }, key));
             socket.end();
           } else {
@@ -182,6 +190,8 @@ async function withDevice(dps, fn, options = {}) {
     connections: 0,
     open: 0,
     closeWaiters: [],
+    sockets: new Set(),
+    intervals: new Set(),
     waitForClose() {
       if (this.open === 0) return Promise.resolve();
       return new Promise((resolve) => this.closeWaiters.push(resolve));
@@ -193,6 +203,8 @@ async function withDevice(dps, fn, options = {}) {
   try {
     await fn(state);
   } finally {
+    for (const interval of state.intervals) clearInterval(interval);
+    for (const socket of state.sockets) socket.destroy();
     await new Promise((resolve) => server.close(resolve));
   }
 }
@@ -261,6 +273,28 @@ test("set waits for the control ack, not an unsolicited status", async () => {
       tuyaSet({ ip: "127.0.0.1", version: "3.4", key: KEY.toString(), dp: 1, value: true, timeoutMs: 2000 }),
     );
   }, { statusOnlyControlAck: true });
+});
+
+test("set rejects on an absolute deadline even when non-ack frames keep arriving", async () => {
+  await withDevice({ 1: false }, async () => {
+    const started = Date.now();
+    let guard;
+    const guards = new Promise((_, reject) => {
+      guard = setTimeout(() => reject(new Error("tuyaSet never settled")), 3000);
+    });
+    try {
+      await assert.rejects(
+        Promise.race([
+          tuyaSet({ ip: "127.0.0.1", version: "3.4", key: KEY.toString(), dp: 1, value: true, timeoutMs: 300 }),
+          guards,
+        ]),
+        (err) => !/never settled/.test(err.message),
+      );
+    } finally {
+      clearTimeout(guard);
+    }
+    assert.ok(Date.now() - started < 2000, "set should reject close to timeoutMs");
+  }, { endlessNonAck: true });
 });
 
 test("negotiation nonce that looks like JSON is not parsed as a payload", async () => {
