@@ -111,7 +111,11 @@ describe("peerUniqueId", () => {
 
 describe("deviceType", () => {
   it("returns 'unknown' when file missing", () => {
-    assert.equal(deviceType("peer99", 1), "unknown");
+    assert.equal(deviceType({ id: "peer99", endpoint: 1 }), "unknown");
+  });
+
+  it("returns 'on/off switch' for tuya entries", () => {
+    assert.equal(deviceType({ driver: "tuya", deviceId: "dev1", dp: 1 }), "on/off switch");
   });
 
   it("maps known device type", () => {
@@ -121,7 +125,7 @@ describe("deviceType", () => {
       path.join(dir, "nodes.peer1.endpoints.1.29.0"),
       JSON.stringify([{ deviceType: 0x010a, revision: 2 }])
     );
-    assert.equal(deviceType("peer1", 1), "on/off plug");
+    assert.equal(deviceType({ id: "peer1", endpoint: 1 }), "on/off plug");
   });
 
   it("returns hex fallback for unknown type", () => {
@@ -131,6 +135,6 @@ describe("deviceType", () => {
       path.join(dir, "nodes.peer1.endpoints.1.29.0"),
       JSON.stringify([{ deviceType: 0xffff, revision: 1 }])
     );
-    assert.equal(deviceType("peer1", 1), "type 0xffff");
+    assert.equal(deviceType({ id: "peer1", endpoint: 1 }), "type 0xffff");
   });
 });
