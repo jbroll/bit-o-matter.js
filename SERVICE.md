@@ -1,6 +1,6 @@
 # Bit-o-Matter Service
 
-A persistent REST server for Matter device control. Unlike the CLI (which creates an ephemeral controller per invocation), the service maintains a long-lived controller with subscription-based state caching.
+A persistent REST server for Matter and Tuya device control. Unlike the CLI (which creates an ephemeral controller per invocation), the service maintains a long-lived controller with subscription-based state caching.
 
 ## Quick Start
 
@@ -38,7 +38,9 @@ The service shares storage with the CLI (`~/.matter-cli/`). Devices paired via t
 | `server.js` | Entry point. Creates controller, wires subscriptions, starts HTTP server, handles shutdown. |
 | `lib/service.js` | HTTP routing, request handling, state cache, SSE event streaming. |
 | `lib/subscriptions.js` | Subscribes to paired devices via Matter protocol. Maps cluster attributes to friendly property names. |
-| `lib/properties.js` | Maps property writes to Matter commands (e.g., `on` → OnOff cluster, `brightness` → LevelControl). |
+| `lib/properties.js` | Maps property writes to Matter commands (e.g., `on` → OnOff cluster, `brightness` → LevelControl) and to Tuya DP writes. |
+| `lib/tuya.js` | Tuya LAN driver: protocol 3.4/3.5 framing, status query, DP set, `secret.env` parsing. |
+| `lib/tuya-poll.js` | Polls Tuya gangs and feeds changes through the same cache and SSE path. |
 | `lib/commands.js` | Shared with CLI: `pair`, `toggle`, `remove`. Accepts controller as argument. |
 | `lib/store.js` | Shared with CLI: device and WiFi persistence. |
 
@@ -53,6 +55,12 @@ On startup, the service subscribes to all paired devices. Matter attribute chang
    - Pushes an SSE event to all connected `/events` clients
 
 Property reads (`GET /things/:id/properties`) return instantly from this cache.
+
+### Tuya Gangs
+
+Tuya entries carry `{driver: "tuya", deviceId, ip, version, dp}` and are polled every 5 seconds instead of subscribed. A poll that sees a different `on` value updates the cache and pushes an SSE event, so a wall or app change appears the same way a Matter report does. The poll skips a gang for 2 seconds after a command so a stale read cannot overwrite a fresh write.
+
+Gangs expose `on` only: any other property name reads as `404` and writes as `409`. A LAN timeout or a missing `secret.env` block answers `503 unreachable` and leaves the cache unchanged.
 
 ## API Reference
 
@@ -72,7 +80,7 @@ Service info.
 
 #### `GET /things`
 
-List all paired devices.
+List all paired devices and registered gangs. Tuya gangs report type `on/off switch`.
 
 ```json
 [{"id": "plug1", "type": "on/off plug"}, {"id": "lamp1", "type": "dimmable light"}]
@@ -113,7 +121,7 @@ Returns `201 Created`:
 
 #### `DELETE /things/:id`
 
-Decommission and remove a device.
+Decommission and remove a Matter device. A Tuya gang is unregistered only; the switch keeps running.
 
 ```bash
 curl -X DELETE localhost:3000/things/plug4
@@ -155,6 +163,7 @@ Returns `204 No Content`.
 | 400 | Missing `value` field |
 | 404 | Unknown thing |
 | 409 | Read-only or unknown property |
+| 503 | Tuya device unreachable, or no secret for it |
 
 #### `PUT /things/:id/properties`
 
@@ -252,8 +261,10 @@ The service and CLI share `~/.matter-cli/`:
 | Path | Owner | Purpose |
 |------|-------|---------|
 | `node0/` | matter.js | Fabric credentials, node state, cached attributes |
-| `devices.json` | CLI + service | Name → `{id, endpoint}` mapping |
+| `devices.json` | CLI + service | Name → `{id, endpoint}` mapping (Matter) or `{driver, deviceId, ip, version, dp}` (Tuya) |
 | `wifi.json` | CLI | Saved WiFi credentials for pairing |
+
+Tuya local keys never enter this directory. They live in `secret.env` in the repo root, or wherever `TUYA_SECRETS` points.
 
 The service uses the same `devices.json` as the CLI. Devices paired via either interface are available to both (service restart required for new devices).
 
