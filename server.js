@@ -4,6 +4,7 @@ import { ensureDirs, loadDevices } from "./lib/store.js";
 import { getController } from "./lib/controller.js";
 import { createService } from "./lib/service.js";
 import { subscribeAll } from "./lib/subscriptions.js";
+import { pollTuyaOnce, startTuyaPoll } from "./lib/tuya-poll.js";
 
 const port = parseInt(process.env.PORT || "3000", 10);
 
@@ -19,11 +20,20 @@ async function main() {
     await subscribeAll(controller, svc.cache, devices, svc.updateCache);
   }
 
+  const pollOptions = {
+    cache: svc.cache,
+    updateCache: svc.updateCache,
+    lastCommand: svc.lastCommand,
+  };
+  await pollTuyaOnce(pollOptions);
+  const stopPoll = startTuyaPoll(pollOptions);
+
   await svc.listen();
   console.log(`bit-o-matter service listening on http://localhost:${port}`);
 
   async function shutdown() {
     console.log("Shutting down...");
+    stopPoll();
     await svc.close();
     await controller.close();
     process.exit(0);
