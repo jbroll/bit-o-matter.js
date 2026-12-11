@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 
 /**
- * Minimal Matter CLI (no daemon)
+ * Minimal Matter + Tuya CLI (no daemon)
  *
  * Intent:
  * - Ephemeral controller: created per invocation, destroyed on exit
+ *   (Matter only; Tuya gangs are driven straight over the LAN)
  * - Persistent identity: stored on disk (fabric, certs, paired nodes)
  * - Friendly naming layer: maps human names -> nodeId/endpoint
  *
@@ -35,7 +36,7 @@ Usage:
   off <name>
   list
   rename <old> <new>                                       rename a device
-  remove <name>                                            decommission and remove a device
+  remove <name>                                            decommission (Matter) or unregister (Tuya) a device
   scan                                                     scan BLE for Matter devices
 
 Options:
