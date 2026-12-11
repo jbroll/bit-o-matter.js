@@ -12,6 +12,7 @@ import {
   tuyaSet,
   tuyaStatus,
   TuyaNoSecret,
+  TuyaUnreachable,
 } from "../lib/tuya.js";
 
 const KEY = Buffer.from("k".repeat(16));
@@ -252,6 +253,13 @@ test("missing secret names the thing, not the key", async () => {
       (err) => err instanceof TuyaNoSecret && /ghost/.test(err.message),
     );
   });
+});
+
+test("a refused connection is unreachable, not a protocol error", async () => {
+  await assert.rejects(
+    tuyaStatus({ ip: "127.0.0.2", version: "3.4", key: KEY.toString(), timeoutMs: 2000 }),
+    (err) => err instanceof TuyaUnreachable,
+  );
 });
 
 test("concurrent sets to two gangs of one device both land", async () => {

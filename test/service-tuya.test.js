@@ -8,7 +8,7 @@ import { setBaseDir, ensureDirs, saveDevices, loadDevices } from "../lib/store.j
 import { tuyaPropertyDriver } from "../lib/properties.js";
 import { tuyaDriver } from "../lib/commands.js";
 import { pollTuyaOnce, tuyaPollDriver } from "../lib/tuya-poll.js";
-import { TuyaUnreachable } from "../lib/tuya.js";
+import { TuyaUnreachable, tuyaSet } from "../lib/tuya.js";
 
 const TUYA = { driver: "tuya", deviceId: "dev1", ip: "192.0.2.10", version: "3.5", dp: 1 };
 const GHOST = { driver: "tuya", deviceId: "ghost", dp: 1 };
@@ -150,6 +150,17 @@ describe("PUT on for a tuya gang", () => {
     });
     assert.equal(res.status, 500);
   });
+
+  it("a refused LAN connection maps to 503 unreachable", async () => {
+    saveDevices({ "seed-switch-1": { ...TUYA, ip: "127.0.0.2" } });
+    tuyaPropertyDriver.set = tuyaSet;
+    const server = await svc.listen();
+    const res = await request(server, "/things/seed-switch-1/properties/on", {
+      method: "PUT", body: { value: true },
+    });
+    assert.equal(res.status, 503);
+    assert.equal(res.body.error, "unreachable");
+  });
 });
 
 describe("tuya polling", () => {
@@ -192,6 +203,27 @@ describe("tuya polling", () => {
     statusResult = new Error("Tuya 192.0.2.10 timed out");
     await poll();
     assert.equal(svc.cache.get("seed-switch-1").on, true);
+  });
+
+  it("an intervening PUT wins over a stale poll response", async () => {
+    saveDevices({ "seed-switch-1": TUYA });
+    let resolveStatus;
+    tuyaPollDriver.status = () => new Promise((resolve) => { resolveStatus = resolve; });
+    const seen = [];
+    svc.events.on("propertyChange", (event) => seen.push(event));
+
+    const polling = poll();
+    const server = await svc.listen();
+    const res = await request(server, "/things/seed-switch-1/properties/on", {
+      method: "PUT", body: { value: true },
+    });
+    assert.equal(res.status, 204);
+
+    resolveStatus({ dps: { 1: false } });
+    await polling;
+
+    assert.equal(svc.cache.get("seed-switch-1").on, true);
+    assert.deepEqual(seen, [{ thing: "seed-switch-1", property: "on", value: true }]);
   });
 
   it("logs a missing secret once per thing without leaking the key", async () => {
