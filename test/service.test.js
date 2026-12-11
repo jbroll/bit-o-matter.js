@@ -315,7 +315,7 @@ describe("GET /events (SSE)", () => {
 });
 
 describe("invalid request bodies", () => {
-  it("returns 500 for invalid JSON", async () => {
+  it("returns 400 invalid_input for invalid JSON", async () => {
     saveDevices({ plug1: { id: "peer1", endpoint: 1 } });
     const server = await svc.listen();
     const addr = server.address();
@@ -324,7 +324,18 @@ describe("invalid request bodies", () => {
       headers: { "Content-Type": "application/json" },
       body: "{not valid json",
     });
-    assert.equal(res.status, 500);
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error, "invalid_input");
+  });
+
+  it("returns 400 invalid_input for a non-object body", async () => {
+    saveDevices({ plug1: { id: "peer1", endpoint: 1 } });
+    const server = await svc.listen();
+    const { status, body } = await request(server, "/things/plug1/properties/on", {
+      method: "PUT", body: 5,
+    });
+    assert.equal(status, 400);
+    assert.equal(body.error, "invalid_input");
   });
 });
 
@@ -363,6 +374,27 @@ describe("service with mock controller", () => {
     const { status } = await request(server, "/things/plug1/actions/toggle", { method: "POST" });
     assert.equal(status, 204);
     assert.ok(invoked);
+  });
+
+  it("PUT returns 503 when the matter peer is missing", async () => {
+    saveDevices({ plug1: { id: "peer1", endpoint: 1 } });
+    ctrlSvc = createService({ port: 0, controller: { peers: { get: () => null } } });
+    const server = await ctrlSvc.listen();
+    const { status, body } = await request(server, "/things/plug1/properties/on", {
+      method: "PUT", body: { value: true },
+    });
+    assert.equal(status, 503);
+    assert.equal(body.error, "unreachable");
+  });
+
+  it("toggle returns 503 when the matter peer is missing", async () => {
+    saveDevices({ plug1: { id: "peer1", endpoint: 1 } });
+    ctrlSvc = createService({ port: 0, controller: { peers: { get: () => null } } });
+    ctrlSvc.cache.set("plug1", { on: false });
+    const server = await ctrlSvc.listen();
+    const { status, body } = await request(server, "/things/plug1/actions/toggle", { method: "POST" });
+    assert.equal(status, 503);
+    assert.equal(body.error, "unreachable");
   });
 
   it("delete removes device via controller", async () => {
