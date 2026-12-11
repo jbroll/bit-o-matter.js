@@ -38,7 +38,12 @@ function decodeJSON(raw) {
     ? raw.subarray(15)
     : raw;
   const text = body.toString("utf8").replace(/\0+$/, "");
-  return /^[[{]/.test(text) ? JSON.parse(text) : null;
+  if (!/^[[{]/.test(text)) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
 
 function readRequest(buffer) {
@@ -124,6 +129,12 @@ function sessionKey(deviceNonce, clientNonce, version35) {
 
 function fakeDevice(state) {
   return net.createServer((socket) => {
+    state.connections++;
+    state.open++;
+    socket.on("close", () => {
+      state.open--;
+      if (state.open === 0) for (const resolve of state.closeWaiters.splice(0)) resolve();
+    });
     let buffered = Buffer.alloc(0);
     let key = KEY;
     let clientNonce;
@@ -137,7 +148,7 @@ function fakeDevice(state) {
         const { sequence, command, raw, payload } = decodeRequest(parsed, key);
         if (command === 3) {
           clientNonce = raw.subarray(0, 16);
-          deviceNonce = crypto.randomBytes(16);
+          deviceNonce = Buffer.from(state.negotiationNonce ?? crypto.randomBytes(16));
           const hmac = crypto.createHmac("sha256", KEY).update(clientNonce).digest();
           socket.write(responseFor(parsed.prefix, sequence, 4, Buffer.concat([deviceNonce, hmac]), key));
         } else if (command === 5) {
@@ -152,15 +163,31 @@ function fakeDevice(state) {
             state.dps[dp] = value;
             state.received[dp] = value;
           }
-          socket.write(responseFor(parsed.prefix, sequence, 13, null, key));
+          if (state.statusOnlyControlAck) {
+            socket.write(responseFor(parsed.prefix, sequence, 8, { dps: state.dps }, key));
+            socket.end();
+          } else {
+            socket.write(responseFor(parsed.prefix, sequence, 13, null, key));
+          }
         }
       }
     });
   });
 }
 
-async function withDevice(dps, fn) {
-  const state = { dps: { ...dps }, received: {} };
+async function withDevice(dps, fn, options = {}) {
+  const state = {
+    dps: { ...dps },
+    received: {},
+    connections: 0,
+    open: 0,
+    closeWaiters: [],
+    waitForClose() {
+      if (this.open === 0) return Promise.resolve();
+      return new Promise((resolve) => this.closeWaiters.push(resolve));
+    },
+    ...options,
+  };
   const server = fakeDevice(state);
   await new Promise((resolve) => server.listen(6668, "127.0.0.1", resolve));
   try {
@@ -221,8 +248,26 @@ test("concurrent sets to two gangs of one device both land", async () => {
       tuyaSet({ ip: "127.0.0.1", version: "3.4", key: KEY.toString(), dp: 1, value: true }),
       tuyaSet({ ip: "127.0.0.1", version: "3.4", key: KEY.toString(), dp: 2, value: false }),
     ]);
+    assert.equal(state.connections, 2);
+    await state.waitForClose();
+    assert.equal(state.open, 0);
     assert.deepEqual(state.received, { 1: true, 2: false });
   });
+});
+
+test("set waits for the control ack, not an unsolicited status", async () => {
+  await withDevice({ 1: false }, async () => {
+    await assert.rejects(
+      tuyaSet({ ip: "127.0.0.1", version: "3.4", key: KEY.toString(), dp: 1, value: true, timeoutMs: 2000 }),
+    );
+  }, { statusOnlyControlAck: true });
+});
+
+test("negotiation nonce that looks like JSON is not parsed as a payload", async () => {
+  await withDevice({ 1: true }, async () => {
+    const { dps } = await tuyaStatus({ ip: "127.0.0.1", version: "3.4", key: KEY.toString() });
+    assert.deepEqual(dps, { 1: true });
+  }, { negotiationNonce: Buffer.alloc(16, 0x7b) });
 });
 
 test("status and set round-trip on protocol 3.5", async () => {
