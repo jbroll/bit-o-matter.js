@@ -60,7 +60,7 @@ Property reads (`GET /things/:id/properties`) return instantly from this cache.
 
 Tuya entries carry `{driver: "tuya", deviceId, ip, version, dp}` and are polled every 5 seconds instead of subscribed. A poll that sees a different `on` value updates the cache and pushes an SSE event, so a wall or app change appears the same way a Matter report does. The poll skips a gang for 2 seconds after a command so a stale read cannot overwrite a fresh write.
 
-Gangs expose `on` only: any other property name reads as `404` and writes as `409`. A LAN timeout or a missing `secret.env` block answers `503 unreachable` and leaves the cache unchanged.
+Gangs expose `on` only: any other property name reads as `404` and writes as `409`. Reads come from the cache: an unreachable switch keeps answering `200` with the last polled value, which may be stale, and a gang that has never polled has an empty cache (`{}` from the collection read, `404` for a named one). Only writes and the toggle action reach the switch, and those answer `503 unreachable` on a LAN timeout or a missing `secret.env` block, leaving the cache unchanged.
 
 ## API Reference
 
@@ -264,7 +264,7 @@ The service and CLI share `~/.matter-cli/`:
 | `devices.json` | CLI + service | Name → `{id, endpoint}` mapping (Matter) or `{driver, deviceId, ip, version, dp}` (Tuya) |
 | `wifi.json` | CLI | Saved WiFi credentials for pairing |
 
-Tuya local keys never enter this directory. They live in `secret.env` in the repo root, or wherever `TUYA_SECRETS` points.
+Tuya local keys never enter this directory. They live in a `secret.env` outside the checkout, pointed at by `TUYA_SECRETS` (`chmod 600`); without the variable the driver falls back to `secret.env` in the repo root.
 
 The service uses the same `devices.json` as the CLI. Devices paired via either interface are available to both (service restart required for new devices).
 

@@ -68,7 +68,14 @@ A Tuya Wi-Fi relay gang is a registry entry in `~/.matter-cli/devices.json`:
 
 An absent `driver` means `matter`, so existing entries keep working. `dp` is the datapoint for that gang; DPs 1-4 are the gangs on the supported switches, and v1 exposes only `on`.
 
-Local keys live in `secret.env` in the repo root (mode `600`, gitignored, never committed). `TUYA_SECRETS` points at a different path, which lets a deployment keep the file outside the checkout:
+Local keys live in a `secret.env` file outside the checkout, pointed at by `TUYA_SECRETS`:
+
+```bash
+export TUYA_SECRETS=/home/me/.config/bit-o-matter/secret.env
+touch "$TUYA_SECRETS" && chmod 600 "$TUYA_SECRETS"
+```
+
+One block per device:
 
 ```
 TUYA_DEVICE_1_NAME=<account name>
@@ -78,9 +85,13 @@ TUYA_DEVICE_1_IP=<lan ip>
 TUYA_DEVICE_1_VERSION=<3.4 or 3.5>
 ```
 
-The registry `ip` and `version` win over the same fields in `secret.env` when both are present; the key always comes from `secret.env`. A gang whose device id has no secret block logs the thing id at startup and answers `503 unreachable`. Keys never appear in logs, errors, or the registry.
+Without `TUYA_SECRETS` the driver falls back to `secret.env` in the repo root, which `.gitignore` covers. Keeping the file outside the checkout is the normal setup: an ignored file is still one `git add -f` away from being committed.
 
-Reserve the switch addresses in your router. There is no subnet discovery in v1, so a changed lease means editing the registry; until it is updated the gang answers `503`.
+The registry `ip` and `version` win over the same fields in `secret.env` when both are present; the key always comes from `secret.env`. Keys never appear in logs, errors, or the registry. A gang whose device id has no secret block logs the thing id at startup and fails writes with `503 unreachable`.
+
+Reads never touch the device: `GET` serves the polled cache, so a switch that has become unreachable keeps answering `200` with the last polled value, which can be stale until the next successful poll. Only writes and the toggle action reach the switch, and those answer `503 unreachable` on a LAN timeout or a missing secret. A gang that has never polled has no cached `on` at all, so its named read is `404` until a poll succeeds.
+
+Reserve the switch addresses in your router. There is no subnet discovery in v1, so a changed lease means editing the registry; until it is updated, reads keep reporting the last polled value and writes fail with `503`.
 
 Provisioning a new switch needs its local key, which lives in the Tuya account's cloud data. Run a QR-login key extractor once, outside this service (`tuya-local-key` or an equivalent account-login tool; the account-free alternatives replace the key rather than recover it), then append the device block to `secret.env` and one registry entry per gang. Re-pairing a switch is the only reason to rerun it.
 
@@ -109,7 +120,7 @@ All state is stored in `~/.matter-cli/`:
 | `devices.json` | Friendly name to device mapping: `{id, endpoint}` for Matter, `{driver, deviceId, ip, version, dp}` for Tuya. |
 | `wifi.json` | Saved Wi-Fi credentials (mode `0600`). |
 
-Tuya keys are the one thing kept out of this directory: `secret.env` sits in the repo root, or wherever `TUYA_SECRETS` points.
+Tuya keys are the one thing kept out of this directory: `secret.env` lives outside the checkout, pointed at by `TUYA_SECRETS`. A repo-root `secret.env` is the fallback when the variable is unset.
 
 ## Tests
 
