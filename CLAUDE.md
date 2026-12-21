@@ -68,5 +68,6 @@ Each patch logs a warning if its regex doesn't match (upstream API change).
 - **BLE capabilities required**: Node binary needs `cap_net_raw+eip,cap_net_admin+eip` for BLE scanning (`sudo setcap 'cap_net_raw+eip cap_net_admin+eip' $(readlink -f $(which node))`).
 - **~2s latency for controller commands** on Pi: Dominated by matter.js import time. List/wifi/rename are ~170ms.
 - **Orphan cleanup**: `pair` automatically deletes orphaned peers (not in devices.json) before commissioning. `remove` decommissions then force-deletes on failure.
+- **Deployment**: Host-specific layout for `listener` (checkouts, service unit, device registry, update procedure) lives in `docs/deployment.md`.
 - **BLE adapter side effects**: Route BLE work through `lib/bt-guard.js` (`withBtGuard` in `getController({ ble: true })` and in `bleScan()`). Noble's raw HCI access drops existing Bluetooth links and can clear `connectable` (page scan) without telling BlueZ; the guard snapshots `btmgmt info` beforehand and restores `connectable` with `sudo btmgmt connectable on` in a `finally`. It restores only `connectable`, and runs unguarded if `btmgmt` cannot be read. If a BR/EDR HID device stays wedged afterward, re-enable `connectable` and disconnect/reconnect it with `bluetoothctl`.
 
