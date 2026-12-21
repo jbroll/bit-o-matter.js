@@ -18,6 +18,9 @@ The unit file is `~/.config/systemd/user/bit-o-matter.service`:
 `WorkingDirectory=%h/src/bit-o-matter.js`, `TUYA_SECRETS` and `PORT=3000`
 in `Environment`, `ExecStart=/usr/bin/node server.js`, restart on failure.
 
+The service has no authentication and binds all interfaces, so port 3000
+answers on every LAN address of this host. Keep it on the trusted LAN.
+
 ```bash
 systemctl --user status bit-o-matter.service
 systemctl --user restart bit-o-matter.service

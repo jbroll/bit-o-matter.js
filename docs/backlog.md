@@ -1,51 +1,27 @@
 # Backlog
 
-## Restore the Bluetooth adapter after BLE commissioning
+## Web interface for the service
 
-`bit pair` and `bit scan` import `@matter/nodejs-ble`, which drives `hci0`
-through `@stoprocent/noble`'s raw HCI socket. The `node` binary carries
-`cap_net_raw`/`cap_net_admin`, so noble resets the controller and rewrites scan
-enable without going through BlueZ's mgmt interface. BlueZ never learns, and the
-settings stay wrong after the process exits.
+The service (`server.js`, `lib/service.js`) is JSON and SSE only. The only HTML page is the CLI pairing scanner (`lib/scan-page.js`, served by `lib/qr-server.js` on `127.0.0.1:8787` during `bit pair`).
 
-Observed on 2026-09-03 after registering a plug:
+Open decisions:
 
-- `btmgmt info` lost `connectable` from `current settings`, and the device class
-  went to `0x000000`. With page scan off, the BR/EDR keyboard could not page the
-  host, so it could never reconnect. `sudo btmgmt connectable on` restored it.
-- Both HID devices dropped their links. The keyboard was left with a half-open
-  HIDP session: BlueZ reported `Connected: yes` and the uhid node still existed,
-  but `bluetoothd` logged `hidp_report_req_timeout ... GET_REPORT request timed
-  out` every 33s and no keystrokes arrived. `bluetoothctl disconnect` cleared it.
-- The host was left with no local keyboard or mouse. Recovery required ssh.
+- Who uses it, and from where. That answer decides exposure. The service today has no authentication and binds all interfaces, which suits a trusted LAN and nothing wider.
+- Which device operations it exposes beyond the current `on`, `brightness`, and `toggle`.
+- Plain static HTML/CSS/JS served by `lib/service.js`, following the no-build-step convention in `lib/scan-page.js`, or a separate page structure.
 
-### What to build
+## Additional device actions and writable properties
 
-Wrap the BLE-using paths so the adapter is put back the way it was found:
+Today the service writes `on` and `brightness` for Matter and `on` for Tuya gangs. `POST /things/:id/actions/:action` accepts `toggle` only. ColorControl properties (`hue`, `saturation`, `colorX`, `colorY`, `colorTemperature`) are read-only: they arrive through `ATTR_MAP` in `lib/subscriptions.js` and have no writer in `lib/properties.js`.
 
-1. Before importing `@matter/nodejs-ble`, read `btmgmt info` and record the
-   `current settings` flags and the device class.
-2. In a `finally`, restore anything that changed. At minimum `connectable`,
-   which is the flag that strands classic HID devices.
-3. Reconnect devices that were connected before the takeover, or at least print
-   which ones dropped so the operator knows what to expect.
+A new writable property needs entries in both maps, per `SERVICE.md`, "Adding Property Support". Which properties and actions matter depends on the devices actually paired; endpoint 1 is hardcoded at pair time, so multi-endpoint devices need endpoint discovery before their extra endpoints can be addressed.
 
-Both entry points need it: `getController({ ble: true })` in `lib/controller.js`
-for `pair`, and `bleScan()` in `lib/commands.js` for `scan`.
+## Scheduler for actions
 
-`btmgmt` needs root. Passwordless `sudo` works on `listener`. If depending on
-sudo is unacceptable, toggling `Powered` off and on over BlueZ's D-Bus interface
-also reapplies the daemon's settings and needs no root, but it drops every
-active link, so it is the worse option while HID devices are in use.
+No scheduler exists, and no state file records one. The natural home is the service process: it already holds the persistent controller, the state cache, and the Tuya poll, and pays the ~2s matter.js import once at boot. A scheduler must run its actions through the same cache and `lastCommand` path as API writes, so the 2s Tuya-poll suppression applies, and its timer must stop before the controller closes on shutdown. Persistence would follow the `lib/store.js` pattern: a JSON file under `~/.matter-cli/`, re-read on each tick.
 
-### Verifying a fix
+Open decisions:
 
-Needs a real Matter device to commission. Before and after a `bit pair` run,
-compare `sudo btmgmt info` and `bluetoothctl devices Connected`. A correct fix
-leaves both unchanged once the command exits.
-
-### Open, not caused by this bug
-
-The M585 mouse was found advertising as `D1:73:35:D7:BE:37` while the host's
-bond is against `D1:73:35:D7:BE:36`. That is a different Easy-Switch channel on
-the mouse, not adapter damage. Pressing the channel button on the mouse fixes it.
+- Schedule shape: one-shot times, daily times, intervals, or a cron-like form.
+- What an action is: a property write, the `toggle` action, or a named sequence.
+- Behaviour when the service is down at the scheduled moment, and when a device is unreachable.

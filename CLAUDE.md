@@ -4,58 +4,88 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Matter CLI is a minimal, scriptable Matter device controller. It's a modular Node.js CLI that creates an ephemeral controller per invocation with persistent identity stored on disk at `~/.matter-cli/`.
+Bit O Matter is a minimal, scriptable controller for Matter devices and Tuya Wi-Fi relay gangs on Linux. It has two entry points sharing one registry and one Matter identity under `~/.matter-cli/`:
+
+- `bit` (`bit-o-matter.js`): CLI. Creates an ephemeral Matter controller per invocation. Tuya gangs need no controller and are driven straight over the LAN.
+- `bit-server` (`server.js`, `npm start`): persistent REST service. Holds one long-lived Matter controller (BLE off), subscribes to Matter devices, polls Tuya gangs every 5 seconds, and serves cached state over HTTP with an SSE stream. See `SERVICE.md` for the API.
+
+There is no build step, bundler, framework, or linter. Dependencies install with `npm install`. Tests run with `npm test` (`node --test test/*.test.js`, Node's built-in runner; 10 test files). A postinstall script (`postinstall.cjs`) patches matter.js for BLE scan compatibility and WiFi scan tolerance.
 
 ## Running the CLI
 
 ```bash
 bit wifi <ssid> <password>              # save Wi-Fi credentials
-bit pair                                 # scan QR code via browser
-bit pair <name> <manual-code>            # 11-digit code from label
-bit pair <name> <passcode> <disc>        # explicit pairing
+bit wifi                                # list saved networks
+bit pair                                # scan QR code via browser
+bit pair <name>                         # scan QR, pre-fill device name
+bit pair <name> <manual-code>           # 11-digit code from label
+bit pair <name> <passcode> <disc>       # explicit pairing, Wi-Fi from wifi.json
+bit pair <name> <passcode> <disc> <ssid> <passwd>   # explicit pairing with Wi-Fi
 bit on <name>
 bit off <name>
 bit list
 bit rename <old> <new>
 bit remove <name>
-bit scan                                 # BLE diagnostic scan
+bit scan                                # BLE diagnostic scan
 ```
 
-There is no build step or linter. Dependencies are installed with `npm install`. Tests run with `npm test` (uses `node:test`). A postinstall script (`postinstall.cjs`) patches matter.js for BLE scan compatibility and WiFi scan tolerance.
+## Running the service
 
-## Architecture
+```bash
+npm start                               # listen on PORT (default 3000)
+PORT=8080 npm start
+bit-server                              # npm-linked bin for server.js
+```
 
-### Module layout
+`curl localhost:3000/things`, `curl localhost:3000/events` (SSE), `curl -X PUT localhost:3000/things/<name>/properties/on -d '{"value":true}'`.
 
-- `bit-o-matter.js` — CLI entry point (`bit` command), arg parsing, usage
-- `lib/store.js` — Device/WiFi persistence, device type lookup
-- `lib/controller.js` — Lazy matter.js loader, controller factory
-- `lib/bt-guard.js` — Snapshots and restores Bluetooth `connectable` around BLE operations
-- `lib/commands.js` — All commands: pair, toggle, list, rename, remove, scan
-- `lib/qr-server.js` — Localhost HTTP server for browser QR scanning
-- `lib/scan-page.js` — HTML template for web pairing UI
+The service has no authentication and binds all interfaces (`server.listen(port)` with no host). Treat it as trusted-LAN only. It serves JSON only; the sole HTML page in the repo is the CLI pairing flow (below). There is no web UI for controlling devices and no scheduler.
 
-### Storage layout under `~/.matter-cli/`
+## Module layout
+
+- `bit-o-matter.js` — CLI entry point (`bit`): arg parsing, usage, controller lifecycle. `controllerFor(name)` returns `null` for Tuya entries.
+- `server.js` — Service entry point (`bit-server`): `ensureDirs()` → persistent `getController()` (BLE off) → `createService()` → detached `subscribeAll()` → one `pollTuyaOnce()` → 5s Tuya poll → `listen()`. Shutdown on SIGINT/SIGTERM: stop poll → close SSE/HTTP → close controller.
+- `lib/service.js` — `createService({port, controller})`: hand-rolled `http` router, in-memory state cache, `lastCommand` map (2s Tuya-poll suppression after a write), SSE at `/events`. Returns `{server, cache, lastCommand, events, updateCache, listen, close}`.
+- `lib/properties.js` — `setProperty(controller, entry, prop, value)`. `WRITERS` map for Matter (`on`, `brightness`); Tuya entries accept `on` only. Throws `PropertyError` (409) and `UnreachableError` (503 at the HTTP layer).
+- `lib/subscriptions.js` — `subscribeAll(controller, cache, devices, onUpdate)`: sustained Matter subscriptions. `ATTR_MAP` maps OnOff (6), LevelControl (8), and ColorControl (768) attributes to property names. Color properties are read-only today.
+- `lib/tuya.js` — Tuya LAN driver: protocol 3.4/3.5, `secret.env` parsing, `resolveTuya`, status/set. Errors: `TuyaNoSecret`, `TuyaUnreachable` (both 503).
+- `lib/tuya-poll.js` — `pollTuyaOnce()` and `startTuyaPoll()` (5s interval, `timer.unref()`). Groups gangs by `deviceId`, skips a gang for 2s after a command, updates cache/SSE only when `on` changes.
+- `lib/store.js` — Device/WiFi persistence, `deviceType()` lookup (reads matter.js node storage; ~45 device-type codes mapped). `setBaseDir()`/`getBaseDir()` exist for tests.
+- `lib/controller.js` — Lazy matter.js loader (`matter()` caches `@matter/main` + `Invoke` + `OnOff`), `getController({ble})` factory. Sets `path.root` to the store base dir, `ble.enable` false by default, BLE guard wrapper when `ble: true`.
+- `lib/commands.js` — Shared logic: `pair`, `toggle`, `list`, `rename`, `remove`, `bleScan`. Accepts a controller argument; Tuya paths ignore it.
+- `lib/bt-guard.js` — `withBtGuard(fn)`: snapshots `btmgmt info` and restores `connectable` with `sudo btmgmt connectable on` in a `finally`. Used by `getController({ble:true})` and `bleScan()`.
+- `lib/qr-server.js` — CLI-only pairing server: binds `127.0.0.1:8787`, serves the scan page, resolves the `scanQrCode()` promise on POST `/pair`, closes after pairing. Not part of the service.
+- `lib/scan-page.js` — `scanPageHtml(defaultName)`: self-contained pairing page (camera QR scan via jsqr, Wi-Fi dropdown from `/wifi`, paste-QR fallback).
+
+## Storage layout under `~/.matter-cli/`
 
 - `node0/` — Matter.js-managed fabric and node credentials for the controller node. Losing this requires re-pairing all devices.
-- `devices.json` — User abstraction mapping friendly names → `{ id, endpoint }` where `id` is the local `ClientNode.id` string (e.g. `"peer6"`).
+- `devices.json` — Friendly name → device entry. Matter: `{id, endpoint}`, where `id` is the local `ClientNode.id` (e.g. `"peer6"`) and `pair` writes `endpoint: 1`. Tuya: `{driver: "tuya", deviceId, ip, version, dp}`, one entry per gang (DP 1-4). An absent `driver` means Matter.
 - `wifi.json` — Saved Wi-Fi credentials (owner-readable only, `0o600`).
 
-### API patterns (matter.js 0.17.x alpha)
+Tuya local keys never enter this directory. They live in `secret.env` outside the checkout, pointed at by `TUYA_SECRETS` (`0600`); without the variable the driver falls back to `secret.env` in the repo root. Registry `ip`/`version` win over `secret.env`; the key always comes from `secret.env`.
 
-The script uses the current node-based API, not the legacy `CommissioningController` API.
+The CLI and service share this storage. The service re-reads `devices.json` on every request and every Tuya poll, so Tuya registry edits take effect without a restart. Matter subscriptions are built once at boot from the registry snapshot, so a newly paired Matter device (paired through either interface) reports no cached properties until the service restarts, and a CLI rename/remove needs a restart to rebuild the subscription mapping. There is no scheduler state file today.
 
-- **Lazy loading**: `@matter/main` is only imported when commands need the controller (on/off/pair/remove). List, wifi, rename are instant.
-- **BLE isolation**: `network: { ble: false }` prevents the Bleno peripheral interface from registering; `controller: { ble: true }` enables Noble central for BLE commissioning. This avoids the "Outbound connections not supported on peripheral interfaces" error.
-- **Storage path**: Set via `Environment.default.vars.set("path.root", BASE_DIR)` before creating any nodes.
-- **Controller**: A `ServerNode` with `ControllerBehavior`, created fresh each invocation.
-- **Pairing**: `controller.peers.commission({ passcode, discriminator, timeout, wifiNetwork, regulatoryCountryCode })`.
-- **Controlling**: `peer.interaction.invoke(Invoke(Invoke.ConcreteCommandRequest({ endpoint, cluster: OnOff.Cluster, command })))`.
-- **Shutdown**: `await controller.close()` then `process.exit()`.
+## API patterns (matter.js 0.17.x alpha)
 
-### Postinstall patches (`postinstall.cjs`)
+The node-based API, not the legacy `CommissioningController` API.
+
+- **Lazy loading**: `@matter/main` imports only when a command needs the controller. CLI `list`/`wifi`/`rename` never import it. The service imports it once at boot.
+- **BLE isolation**: `network: { ble: false }` prevents the Bleno peripheral from registering (avoids "Outbound connections not supported on peripheral interfaces"); `controller: { ble: true }` enables Noble central for commissioning. The service always runs with BLE off; only CLI `pair`/`scan` use BLE.
+- **Storage path**: `Environment.default.vars.set("path.root", BASE_DIR)` before creating any nodes.
+- **Controller**: A `ServerNode` with `ControllerBehavior`. Fresh per CLI invocation; one persistent instance in the service.
+- **Pairing**: `controller.peers.commission({passcode, discriminator, timeout: Seconds(120), wifiNetwork, regulatoryCountryCode: "US"})`. The 11-digit manual code is decoded with `ManualPairingCodeCodec`. Orphaned peers (not in `devices.json`) are deleted before commissioning.
+- **Controlling**: `peer.interaction.invoke(Invoke(Invoke.ConcreteCommandRequest({endpoint, cluster, command, fields})))`, drained to completion.
+- **Service properties**: `PUT /things/:id/properties/:prop` with body `{"value": ...}`. Matter writers: `on` (OnOff) and `brightness` (LevelControl `moveToLevel`, 0-100 scaled by 2.54, no transition). Read-only from subscriptions: `hue`, `saturation`, `colorX`, `colorY`, `colorTemperature`. Tuya: `on` only, boolean coercion from `true/false/1/0/"true"/"false"`.
+- **Service actions**: `POST /things/:id/actions/:action` accepts `toggle` only. Toggle reads `on` from cache (unknown reads as off) and sends the opposite.
+- **Service errors**: uniform `{"error", "message"}` bodies. Codes: `not_found` (404), `invalid_input` (400), `invalid_state` (409, read-only/unknown property), `conflict` (409, duplicate name on pair), `unreachable` (503, missing Matter peer or Tuya LAN/secret failure), `internal` (500, e.g. no controller).
+- **Shutdown**: CLI `await controller.close()` then exit. Service closes the Tuya poll, then SSE/HTTP, then the controller.
+
+## Postinstall patches (`postinstall.cjs`)
 
 Three patches applied to `node_modules` after install:
+
 1. **BLE scan filter** — Broadens noble scanning to all peripherals (not just Matter UUID filtered).
 2. **BLE service data length** — Accepts Matter service data of any length, not just 8 bytes.
 3. **WiFi scan tolerance** — Downgrades "device didn't see SSID" from error to warning.
@@ -64,10 +94,12 @@ Each patch logs a warning if its regex doesn't match (upstream API change).
 
 ## Key Constraints
 
-- **Hardcoded endpoint 1**: Works for most smart plugs. Multi-endpoint devices or devices with non-standard endpoints require auto-discovery.
+- **Hardcoded endpoint 1**: `pair` writes `endpoint: 1` and every Matter invoke/subscribe uses the registry endpoint. Multi-endpoint devices or devices with non-standard endpoints require auto-discovery (not implemented).
 - **BLE capabilities required**: Node binary needs `cap_net_raw+eip,cap_net_admin+eip` for BLE scanning (`sudo setcap 'cap_net_raw+eip cap_net_admin+eip' $(readlink -f $(which node))`).
-- **~2s latency for controller commands** on Pi: Dominated by matter.js import time. List/wifi/rename are ~170ms.
-- **Orphan cleanup**: `pair` automatically deletes orphaned peers (not in devices.json) before commissioning. `remove` decommissions then force-deletes on failure.
-- **Deployment**: Host-specific layout for `listener` (checkouts, service unit, device registry, update procedure) lives in `docs/deployment.md`.
+- **~2s latency for CLI controller commands** on Pi: dominated by matter.js import time. `list`/`wifi`/`rename` are ~170ms, and Tuya `on`/`off` skip the controller entirely. The service pays the import once at boot.
+- **Orphan cleanup**: `pair` automatically deletes orphaned peers (not in devices.json) before commissioning, and removes an existing entry for the same physical device. `remove` decommissions (Matter) then force-deletes on failure; for Tuya it unregisters only.
+- **Read-only color**: ColorControl attributes flow into the cache via `ATTR_MAP` but have no `WRITERS` entry. Writes answer 409. Adding one means extending both maps (see `SERVICE.md`, "Adding Property Support").
+- **Tuya reads are cache-only**: `GET` never dials the switch. An unreachable gang keeps answering 200 with the last polled value; a gang that has never polled answers `{}` for the collection and 404 for a named property. Reservation of LAN addresses in the router is the operator's job; there is no subnet discovery.
+- **No service auth**: the HTTP service binds all interfaces with no credentials. Keep it on a trusted LAN.
+- **Deployment**: Host-specific layout for `listener` (checkout, service unit, device registry, update procedure) lives in `docs/deployment.md`.
 - **BLE adapter side effects**: Route BLE work through `lib/bt-guard.js` (`withBtGuard` in `getController({ ble: true })` and in `bleScan()`). Noble's raw HCI access drops existing Bluetooth links and can clear `connectable` (page scan) without telling BlueZ; the guard snapshots `btmgmt info` beforehand and restores `connectable` with `sudo btmgmt connectable on` in a `finally`. It restores only `connectable`, and runs unguarded if `btmgmt` cannot be read. If a BR/EDR HID device stays wedged afterward, re-enable `connectable` and disconnect/reconnect it with `bluetoothctl`.
-

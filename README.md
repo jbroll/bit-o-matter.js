@@ -12,11 +12,12 @@ cd bit-o-matter.js
 npm install
 ```
 
-Link the `bit` command:
+Link the `bit` command and, for the service, `bit-server`:
 
 ```bash
 ln -s $(pwd)/bit-o-matter.js ~/bin/bit
-chmod +x bit-o-matter.js
+ln -s $(pwd)/server.js ~/bin/bit-server
+chmod +x bit-o-matter.js server.js
 ```
 
 ### BLE Setup (Linux)
@@ -45,6 +46,7 @@ bit pair                          # scan QR code via browser
 bit pair kitchen                  # scan QR, pre-fill device name
 bit pair kitchen 0387-951-7925    # 11-digit manual pairing code
 bit pair kitchen 12345678 3840    # explicit passcode + discriminator
+bit pair kitchen 12345678 3840 myssid mypass   # explicit, with Wi-Fi credentials
 ```
 
 Pairing uses BLE to commission the device onto your Wi-Fi network. The browser-based flow opens a local page with a camera QR scanner.
@@ -56,7 +58,7 @@ bit on <name>
 bit off <name>
 ```
 
-Matter devices and Tuya gangs are addressed the same way, by registry name.
+Matter devices and Tuya gangs are addressed the same way, by registry name. The CLI exposes `on`/`off` only. Brightness and the read-only color properties are available through the service; see [SERVICE.md](SERVICE.md).
 
 ### Tuya switches
 
@@ -138,7 +140,10 @@ A persistent REST server that keeps a long-lived Matter controller and a state c
 ```bash
 npm start                         # start on port 3000
 PORT=8080 npm start               # custom port
+bit-server                        # if linked into ~/bin (see Install above)
 ```
+
+The service has no authentication and binds all interfaces. Run it on a trusted LAN only. It serves JSON and SSE; the only HTML page in the project is the browser QR scanner used by `bit pair`, which the CLI serves on `127.0.0.1:8787` for the duration of a pairing. There is no control web UI and no scheduler.
 
 Quick test:
 

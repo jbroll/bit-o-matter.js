@@ -10,7 +10,9 @@ PORT=8080 npm start               # custom port
 bit-server                        # if installed globally via npm link
 ```
 
-The service shares storage with the CLI (`~/.matter-cli/`). Matter devices paired via the CLI are available to the service after a restart; Tuya registry entries are re-read on every request and poll cycle, so gangs need no restart.
+The service shares storage with the CLI (`~/.matter-cli/`). Matter devices paired, removed, or renamed via the CLI are available to the service after a restart, because Matter subscriptions are built once at boot from the registry snapshot. Tuya registry entries are re-read on every request and poll cycle, so gangs need no restart.
+
+The service has no authentication and binds all interfaces (`server.listen(port)` with no host). Anyone who can reach TCP port 3000 can pair and remove devices and change state. Run it on a trusted LAN only. It serves JSON and SSE only. The browser QR scanner belongs to the CLI (`lib/qr-server.js`, `127.0.0.1:8787`, alive only during `bit pair`), not to this service.
 
 ## Architecture
 
@@ -35,7 +37,8 @@ The service shares storage with the CLI (`~/.matter-cli/`). Matter devices paire
 
 | Module | Purpose |
 |--------|---------|
-| `server.js` | Entry point. Creates controller, wires subscriptions, starts HTTP server, handles shutdown. |
+| `server.js` | Entry point. Creates the persistent controller (BLE off), starts subscriptions in the background, takes one Tuya poll, then listens. Handles shutdown. |
+| `lib/controller.js` | Lazy matter.js loader and controller factory, shared with the CLI. |
 | `lib/service.js` | HTTP routing, request handling, state cache, SSE event streaming. |
 | `lib/subscriptions.js` | Subscribes to paired devices via Matter protocol. Maps cluster attributes to friendly property names. |
 | `lib/properties.js` | Maps property writes to Matter commands (e.g., `on` → OnOff cluster, `brightness` → LevelControl) and to Tuya DP writes. |
@@ -46,7 +49,7 @@ The service shares storage with the CLI (`~/.matter-cli/`). Matter devices paire
 
 ### State Cache
 
-On startup, the service subscribes to all paired devices. Matter attribute changes flow into an in-memory cache:
+On startup, the service subscribes to all paired Matter devices in the background (`subscribeAll(...)` is detached, so an offline peer retrying a sustained subscription never blocks boot, the first Tuya poll, or `listen()`). Matter attribute changes then flow into an in-memory cache:
 
 1. Device reports attribute change via Matter subscription
 2. `subscriptions.js` maps the cluster/attribute to a friendly property name
@@ -64,7 +67,7 @@ Gangs expose `on` only: any other property name reads as `404` and writes as `40
 
 ## API Reference
 
-All responses are JSON. Errors use a uniform shape: `{"error": "code", "message": "description"}`.
+All responses are JSON. Errors use a uniform shape: `{"error": "code", "message": "description"}`. Codes: `not_found` (404), `invalid_input` (400), `invalid_state` (409, read-only or unknown property), `conflict` (409, duplicate name on pair), `unreachable` (503), `internal` (500).
 
 ### System
 
@@ -101,7 +104,7 @@ Get a device with its current properties and available actions.
 
 #### `POST /things`
 
-Pair a new device. Commissioning happens synchronously and may take up to 2 minutes.
+Pair a new Matter device. `pairingCode` is the 11-digit manual pairing code from the device label (dashes optional), decoded with `ManualPairingCodeCodec`. Commissioning is synchronous with a 120-second timeout. The Wi-Fi network comes from `wifi.json` when exactly one network is saved; with several saved networks, and when the CLI alone could pass explicit credentials, this route has no way to say which SSID to use. Passing an explicit passcode plus discriminator is a CLI-only form.
 
 ```bash
 curl -X POST localhost:3000/things -d '{"id": "plug4", "pairingCode": "0387-951-7925"}'
@@ -118,6 +121,7 @@ Returns `201 Created`:
 | 201 | Paired successfully |
 | 400 | Missing `id` or `pairingCode` |
 | 409 | Device name already exists |
+| 500 | Commissioning failed, or no controller available |
 
 #### `DELETE /things/:id`
 
@@ -163,7 +167,7 @@ Returns `204 No Content`.
 | 400 | Missing `value` field |
 | 404 | Unknown thing |
 | 409 | Read-only or unknown property |
-| 503 | Tuya device unreachable, or no secret for it |
+| 503 | Device unreachable: no Matter peer in controller storage, or Tuya LAN timeout / no secret for it |
 
 #### `PUT /things/:id/properties`
 
@@ -185,7 +189,13 @@ Invoke an action. Currently supports `toggle`.
 curl -X POST localhost:3000/things/plug1/actions/toggle
 ```
 
-Returns `204 No Content`. Toggle reads the current `on` state from cache and sends the opposite command.
+Returns `204 No Content`. Toggle reads the current `on` state from cache and sends the opposite command. A thing whose `on` has never been reported reads as off, so toggle turns it on. Any other action name answers `404`.
+
+| Status | Meaning |
+|--------|---------|
+| 204 | Toggled successfully |
+| 404 | Unknown thing, or unknown action |
+| 503 | Device unreachable (same cases as property writes) |
 
 ### Events (SSE)
 
@@ -266,12 +276,12 @@ The service and CLI share `~/.matter-cli/`:
 
 Tuya local keys never enter this directory. They live in a `secret.env` outside the checkout, pointed at by `TUYA_SECRETS` (`chmod 600`); without the variable the driver falls back to `secret.env` in the repo root.
 
-The service uses the same `devices.json` as the CLI. Matter devices paired via either interface are available to both after a service restart; Tuya gangs need no restart.
+The service uses the same `devices.json` as the CLI. Restart the service after pairing a Matter device through either interface, or after removing or renaming one through the CLI, so its subscriptions are built from the current registry. A device paired through `POST /things` exists in the registry at once but reports no cached properties until that restart. Tuya gangs need no restart at any point.
 
 ## Shutdown
 
 The service handles `SIGINT` and `SIGTERM` gracefully:
 
-1. Closes all SSE connections
-2. Stops the HTTP server
+1. Stops the Tuya poll timer
+2. Closes all SSE connections and stops the HTTP server
 3. Closes the Matter controller (persists state to disk)
