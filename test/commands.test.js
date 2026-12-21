@@ -265,6 +265,32 @@ describe("pair", () => {
     assert.ok(orphanDeleted, "should delete peer not in devices.json");
   });
 
+  it("passes the next free sequential nodeId to commission", async () => {
+    saveDevices({
+      plug1: { id: "peer9", endpoint: 1 },
+      plug2: { id: "peer12", endpoint: 1 },
+      plug3: { id: "peer13", endpoint: 1 },
+    });
+    let capturedOpts;
+    const mockController = {
+      peers: {
+        [Symbol.iterator]: () => [
+          { id: "peer9", peerAddress: { fabricIndex: 1, nodeId: 1 } },
+          { id: "peer12", peerAddress: { fabricIndex: 1, nodeId: 2 } },
+          { id: "peer13", peerAddress: { fabricIndex: 1, nodeId: 3 } },
+        ][Symbol.iterator](),
+        commission: async (opts) => {
+          capturedOpts = opts;
+          return { id: "peer99" };
+        },
+      },
+    };
+    const { pair } = await import("../lib/commands.js");
+    captureLog();
+    await pair(mockController, "plug0", "12345678", "3840");
+    assert.equal(capturedOpts.nodeId, 4);
+  });
+
   it("saves device after successful commission", async () => {
     saveDevices({});
     const mockController = {
