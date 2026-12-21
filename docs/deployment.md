@@ -53,7 +53,7 @@ discovery, so a changed lease means editing the registry.
 4. `systemctl --user restart bit-o-matter.service`. Boot takes several
    seconds while the controller starts; wait for the "listening" line in
    the journal before probing.
-5. Verify: `curl localhost:3000/` and `curl localhost:3000/things`.
+5. Verify: `curl localhost:3000/` (HTML page) and `curl localhost:3000/things`.
 
 ## Host prerequisites
 

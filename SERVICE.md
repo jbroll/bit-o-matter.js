@@ -12,7 +12,7 @@ bit-server                        # if installed globally via npm link
 
 The service shares storage with the CLI (`~/.matter-cli/`). Matter devices paired, removed, or renamed via the CLI are available to the service after a restart, because Matter subscriptions are built once at boot from the registry snapshot. Tuya registry entries are re-read on every request and poll cycle, so gangs need no restart.
 
-The service has no authentication and binds all interfaces (`server.listen(port)` with no host). Anyone who can reach TCP port 3000 can pair and remove devices and change state. Run it on a trusted LAN only. It serves JSON and SSE only. The browser QR scanner belongs to the CLI (`lib/qr-server.js`, `127.0.0.1:8787`, alive only during `bit pair`), not to this service.
+The service has no authentication and binds all interfaces (`server.listen(port)` with no host). Anyone who can reach TCP port 3000 can pair and remove devices and change state. Run it on a trusted LAN only. It serves a single web page at `GET /` plus JSON and SSE. The browser QR scanner belongs to the CLI (`lib/qr-server.js`, `127.0.0.1:8787`, alive only during `bit pair`), not to this service.
 
 ## Architecture
 
@@ -37,9 +37,11 @@ The service has no authentication and binds all interfaces (`server.listen(port)
 
 | Module | Purpose |
 |--------|---------|
-| `server.js` | Entry point. Creates the persistent controller (BLE off), starts subscriptions in the background, takes one Tuya poll, then listens. Handles shutdown. |
+| `server.js` | Entry point. Creates the persistent controller (BLE off), starts subscriptions in the background, takes one Tuya poll, starts the scheduler, then listens. Handles shutdown. |
 | `lib/controller.js` | Lazy matter.js loader and controller factory, shared with the CLI. |
-| `lib/service.js` | HTTP routing, request handling, state cache, SSE event streaming. |
+| `lib/service.js` | HTTP routing, request handling, state cache, SSE event streaming, shared property-write path. |
+| `lib/ui-page.js` | Self-contained web UI page (`uiPageHtml()`): device list, on/off control, hidden-device eyeball, device dialogue, schedule editor. |
+| `lib/scheduler.js` | Schedule validation and the 15-second tick that fires due daily/weekly entries through the service write path. |
 | `lib/subscriptions.js` | Subscribes to paired devices via Matter protocol. Maps cluster attributes to friendly property names. |
 | `lib/properties.js` | Maps property writes to Matter commands (e.g., `on` → OnOff cluster, `brightness` → LevelControl) and to Tuya DP writes. |
 | `lib/tuya.js` | Tuya LAN driver: protocol 3.4/3.5 framing, status query, DP set, `secret.env` parsing. |
@@ -65,13 +67,27 @@ Tuya entries carry `{driver: "tuya", deviceId, ip, version, dp}` and are polled 
 
 Gangs expose `on` only: any other property name reads as `404` and writes as `409`. Reads come from the cache without dialing out: an unreachable switch keeps answering `200` with the last polled value, which may be stale, and a gang that has never polled has an empty cache (`{}` from the collection read, `404` for a named one). Only writes, the toggle action, and the background poll reach the switch over LAN, and writes answer `503 unreachable` on a LAN timeout or a missing `secret.env` block, leaving the cache unchanged.
 
+### Scheduler
+
+`lib/scheduler.js` runs in the service process, started beside the Tuya poll and stopped first during shutdown. Every 15 seconds it re-reads the registry and fires each due entry: a daily entry fires when its `HH:MM` equals the current local time, and a weekly entry fires when both its `HH:MM` and weekday match. Entries are evaluated in registry order, and each fires at most once per occurrence: repeated ticks within the same minute do not re-fire, while the next day (daily) or next week (weekly) fires again.
+
+Firing goes through the same `applyProperty` path as `PUT /things/:id/properties/:prop`: it sets `on` through `setProperty`, updates the cache and SSE, and records `lastCommand` so the 2-second Tuya-poll suppression applies as for an API write. Hidden devices fire normally; hiding is a display setting only. A tick with no due entries does nothing. An entry whose device is unreachable logs an error, leaves the cache unchanged, and does not stop other due entries in the same tick. A schedule that arrives in an invalid shape (hand-edited registry) is ignored, and a missed time is skipped: booting later does not catch up. There is no schedule state file.
+
 ## API Reference
 
-All responses are JSON. Errors use a uniform shape: `{"error": "code", "message": "description"}`. Codes: `not_found` (404), `invalid_input` (400), `invalid_state` (409, read-only or unknown property), `conflict` (409, duplicate name on pair), `unreachable` (503), `internal` (500).
+All responses are JSON except the HTML page at `GET /`. Errors use a uniform shape: `{"error": "code", "message": "description"}`. Codes: `not_found` (404), `invalid_input` (400), `invalid_state` (409, read-only or unknown property), `conflict` (409, duplicate name on pair), `unreachable` (503), `internal` (500).
 
 ### System
 
 #### `GET /`
+
+The web UI page (`Content-Type: text/html`). It lists the registry devices with their cached `on` state and an explicit on/off button, and subscribes to `/events` for live updates. A device with no reported state shows `unknown`.
+
+An eyeball button at the top right toggles whether hidden devices are shown. The filter is page state only: a reload starts with hidden devices hidden, and hiding affects display only, not scheduling.
+
+Clicking a device row opens a dialogue with its type, cached properties as read-only text, an on/off button, a hidden toggle, and the device's schedule list with add and remove controls. A schedule entry has a daily or weekly repeat, a `HH:MM` time, and an `on` or `off` action. Editing an entry is remove-plus-add. Turning on `hidden` while hidden devices are not shown closes the dialogue and removes the row.
+
+#### `GET /info`
 
 Service info.
 
@@ -83,24 +99,55 @@ Service info.
 
 #### `GET /things`
 
-List all paired devices and registered gangs. Tuya gangs report type `on/off switch`.
+List all paired devices and registered gangs. Tuya gangs report type `on/off switch`. Each thing carries its cached `properties` (`{}` when nothing has been reported) and `hidden` (boolean, default `false`). `schedule` is not included.
 
 ```json
-[{"id": "plug1", "type": "on/off plug"}, {"id": "lamp1", "type": "dimmable light"}]
+[
+  {"id": "plug1", "type": "on/off plug", "properties": {"on": true}, "hidden": false},
+  {"id": "lamp1", "type": "dimmable light", "properties": {}, "hidden": true}
+]
 ```
 
 #### `GET /things/:id`
 
-Get a device with its current properties and available actions.
+Get a device with its current properties, available actions, hidden flag, and schedule.
 
 ```json
 {
   "id": "plug1",
   "type": "on/off plug",
   "properties": {"on": true},
-  "actions": ["toggle"]
+  "actions": ["toggle"],
+  "hidden": false,
+  "schedule": [{"repeat": "daily", "time": "07:30", "action": "on"}]
 }
 ```
+
+An entry with neither registry field reads as `hidden: false` and `schedule: []`.
+
+#### `PUT /things/:id/settings`
+
+Set a device's `hidden` flag and/or schedule. Each field present in the body replaces the stored value; absent fields are unchanged. A body with neither field answers `204` without writing.
+
+```bash
+curl -X PUT localhost:3000/things/plug1/settings -d '{"hidden": true}'
+curl -X PUT localhost:3000/things/plug1/settings -d '{"schedule": [{"repeat": "weekly", "day": "mon", "time": "07:30", "action": "on"}]}'
+```
+
+Returns `204 No Content`. The fields are stored on the registry entry in `devices.json`; `rename` carries them with the device and `remove` deletes them with the entry.
+
+Schedule entries:
+
+- Daily: `{repeat: "daily", time: "HH:MM", action: "on" | "off"}`, no `day` field. Fires every day at `time`.
+- Weekly: `{repeat: "weekly", day: "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun", time: "HH:MM", action: "on" | "off"}`. Fires on that weekday at `time`.
+- `time` is 24-hour, zero-padded, `00:00` to `23:59`, in the listener host's local time.
+- No two entries in one device's schedule may share the same `(repeat, day, time)` key, with `day` absent for daily entries.
+
+| Status | Meaning |
+|--------|---------|
+| 204 | Settings stored (or no fields present, nothing written) |
+| 400 | Body is not an object, `hidden` is not a boolean, `schedule` is not an array, or an entry fails validation (unknown `repeat`, weekly missing/invalid `day`, daily carrying `day`, non-padded or out-of-range `time`, `action` other than `on`/`off`, duplicate `(repeat, day, time)` keys). Nothing is written. |
+| 404 | Unknown thing |
 
 #### `POST /things`
 
@@ -271,7 +318,7 @@ The service and CLI share `~/.matter-cli/`:
 | Path | Owner | Purpose |
 |------|-------|---------|
 | `node0/` | matter.js | Fabric credentials, node state, cached attributes |
-| `devices.json` | CLI + service | Name → `{id, endpoint}` mapping (Matter) or `{driver, deviceId, ip, version, dp}` (Tuya) |
+| `devices.json` | CLI + service | Name → `{id, endpoint}` mapping (Matter) or `{driver, deviceId, ip, version, dp}` (Tuya), each optionally with `hidden` and `schedule` |
 | `wifi.json` | CLI | Saved WiFi credentials for pairing |
 
 Tuya local keys never enter this directory. They live in a `secret.env` outside the checkout, pointed at by `TUYA_SECRETS` (`chmod 600`); without the variable the driver falls back to `secret.env` in the repo root.
@@ -282,6 +329,7 @@ The service uses the same `devices.json` as the CLI. Restart the service after p
 
 The service handles `SIGINT` and `SIGTERM` gracefully:
 
-1. Stops the Tuya poll timer
-2. Closes all SSE connections and stops the HTTP server
-3. Closes the Matter controller (persists state to disk)
+1. Stops the scheduler
+2. Stops the Tuya poll timer
+3. Closes all SSE connections and stops the HTTP server
+4. Closes the Matter controller (persists state to disk)

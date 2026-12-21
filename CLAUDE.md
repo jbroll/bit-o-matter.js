@@ -39,13 +39,15 @@ bit-server                              # npm-linked bin for server.js
 
 `curl localhost:3000/things`, `curl localhost:3000/events` (SSE), `curl -X PUT localhost:3000/things/<name>/properties/on -d '{"value":true}'`.
 
-The service has no authentication and binds all interfaces (`server.listen(port)` with no host). Treat it as trusted-LAN only. It serves JSON only; the sole HTML page in the repo is the CLI pairing flow (below). There is no web UI for controlling devices and no scheduler.
+The service has no authentication and binds all interfaces (`server.listen(port)` with no host). Treat it as trusted-LAN only. It serves a web UI at `GET /` plus JSON and SSE at the documented routes. The browser QR scanner used by `bit pair` (`lib/qr-server.js`) is separate and CLI-only.
 
 ## Module layout
 
 - `bit-o-matter.js` — CLI entry point (`bit`): arg parsing, usage, controller lifecycle. `controllerFor(name)` returns `null` for Tuya entries.
-- `server.js` — Service entry point (`bit-server`): `ensureDirs()` → persistent `getController()` (BLE off) → `createService()` → detached `subscribeAll()` → one `pollTuyaOnce()` → 5s Tuya poll → `listen()`. Shutdown on SIGINT/SIGTERM: stop poll → close SSE/HTTP → close controller.
-- `lib/service.js` — `createService({port, controller})`: hand-rolled `http` router, in-memory state cache, `lastCommand` map (2s Tuya-poll suppression after a write), SSE at `/events`. Returns `{server, cache, lastCommand, events, updateCache, listen, close}`.
+- `server.js` — Service entry point (`bit-server`): `ensureDirs()` → persistent `getController()` (BLE off) → `createService()` → detached `subscribeAll()` → one `pollTuyaOnce()` → 5s Tuya poll → 15s scheduler → `listen()`. Shutdown on SIGINT/SIGTERM: stop scheduler → stop poll → close SSE/HTTP → close controller. The scheduler stops first because its stop function does not await an in-flight tick.
+- `lib/service.js` — `createService({port, controller})`: hand-rolled `http` router, in-memory state cache, `lastCommand` map (2s Tuya-poll suppression after a write), SSE at `/events`, settings route. Returns `{server, cache, lastCommand, events, updateCache, applyProperty, writeProperty, listen, close}`.
+- `lib/ui-page.js` — `uiPageHtml()`: self-contained web UI page (device rows with on/off, hidden-device eyeball, device dialogue, schedule editor), inline CSS/JS with no external assets.
+- `lib/scheduler.js` — `validateSchedule()` and `startScheduler()`: validates daily/weekly entries, ticks every 15s against the re-read registry, fires due entries through `svc.applyProperty`, and skips missed times.
 - `lib/properties.js` — `setProperty(controller, entry, prop, value)`. `WRITERS` map for Matter (`on`, `brightness`); Tuya entries accept `on` only. Throws `PropertyError` (409) and `UnreachableError` (503 at the HTTP layer).
 - `lib/subscriptions.js` — `subscribeAll(controller, cache, devices, onUpdate)`: sustained Matter subscriptions. `ATTR_MAP` maps OnOff (6), LevelControl (8), and ColorControl (768) attributes to property names. Color properties are read-only today.
 - `lib/tuya.js` — Tuya LAN driver: protocol 3.4/3.5, `secret.env` parsing, `resolveTuya`, status/set. Errors: `TuyaNoSecret`, `TuyaUnreachable` (both 503).
@@ -60,12 +62,12 @@ The service has no authentication and binds all interfaces (`server.listen(port)
 ## Storage layout under `~/.matter-cli/`
 
 - `node0/` — Matter.js-managed fabric and node credentials for the controller node. Losing this requires re-pairing all devices.
-- `devices.json` — Friendly name → device entry. Matter: `{id, endpoint}`, where `id` is the local `ClientNode.id` (e.g. `"peer6"`) and `pair` writes `endpoint: 1`. Tuya: `{driver: "tuya", deviceId, ip, version, dp}`, one entry per gang (DP 1-4). An absent `driver` means Matter.
+- `devices.json` — Friendly name → device entry. Matter: `{id, endpoint}`, where `id` is the local `ClientNode.id` (e.g. `"peer6"`) and `pair` writes `endpoint: 1`. Tuya: `{driver: "tuya", deviceId, ip, version, dp}`, one entry per gang (DP 1-4). An absent `driver` means Matter. Either may carry optional `hidden` (boolean) and `schedule` (array of daily/weekly entries).
 - `wifi.json` — Saved Wi-Fi credentials (owner-readable only, `0o600`).
 
 Tuya local keys never enter this directory. They live in `secret.env` outside the checkout, pointed at by `TUYA_SECRETS` (`0600`); without the variable the driver falls back to `secret.env` in the repo root. Registry `ip`/`version` win over `secret.env`; the key always comes from `secret.env`.
 
-The CLI and service share this storage. The service re-reads `devices.json` on every request and every Tuya poll, so Tuya registry edits take effect without a restart. Matter subscriptions are built once at boot from the registry snapshot, so a newly paired Matter device (paired through either interface) reports no cached properties until the service restarts, and a CLI rename/remove needs a restart to rebuild the subscription mapping. There is no scheduler state file today.
+The CLI and service share this storage. The service re-reads `devices.json` on every request, every Tuya poll, and every scheduler tick, so Tuya registry edits, `hidden`, and `schedule` take effect without a restart. Matter subscriptions are built once at boot from the registry snapshot, so a newly paired Matter device (paired through either interface) reports no cached properties until the service restarts, and a CLI rename/remove needs a restart to rebuild the subscription mapping. Schedules live on registry entries; there is no separate scheduler state file.
 
 ## API patterns (matter.js 0.17.x alpha)
 
@@ -78,9 +80,11 @@ The node-based API, not the legacy `CommissioningController` API.
 - **Pairing**: `controller.peers.commission({passcode, discriminator, timeout: Seconds(120), wifiNetwork, regulatoryCountryCode: "US"})`. The 11-digit manual code is decoded with `ManualPairingCodeCodec`. Orphaned peers (not in `devices.json`) are deleted before commissioning.
 - **Controlling**: `peer.interaction.invoke(Invoke(Invoke.ConcreteCommandRequest({endpoint, cluster, command, fields})))`, drained to completion.
 - **Service properties**: `PUT /things/:id/properties/:prop` with body `{"value": ...}`. Matter writers: `on` (OnOff) and `brightness` (LevelControl `moveToLevel`, 0-100 scaled by 2.54, no transition). Read-only from subscriptions: `hue`, `saturation`, `colorX`, `colorY`, `colorTemperature`. Tuya: `on` only, boolean coercion from `true/false/1/0/"true"/"false"`.
+- **Service settings**: `PUT /things/:id/settings` writes `hidden` and/or `schedule` on the registry entry through `saveDevices()`; absent fields are unchanged, a body with neither writes nothing, and validation failures answer `400 invalid_input`.
+- **Scheduler**: `lib/scheduler.js` ticks every 15s against the re-read registry and fires due daily/weekly entries (host local time, at most once per occurrence, no catch-up, hidden devices included) through `svc.applyProperty`, so cache, SSE, and `lastCommand` updates match an API write.
 - **Service actions**: `POST /things/:id/actions/:action` accepts `toggle` only. Toggle reads `on` from cache (unknown reads as off) and sends the opposite.
 - **Service errors**: uniform `{"error", "message"}` bodies. Codes: `not_found` (404), `invalid_input` (400), `invalid_state` (409, read-only/unknown property), `conflict` (409, duplicate name on pair), `unreachable` (503, missing Matter peer or Tuya LAN/secret failure), `internal` (500, e.g. no controller).
-- **Shutdown**: CLI `await controller.close()` then exit. Service closes the Tuya poll, then SSE/HTTP, then the controller.
+- **Shutdown**: CLI `await controller.close()` then exit. Service stops the scheduler, then the Tuya poll, closes SSE/HTTP, then the controller.
 
 ## Postinstall patches (`postinstall.cjs`)
 

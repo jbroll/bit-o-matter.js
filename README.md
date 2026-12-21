@@ -143,7 +143,7 @@ PORT=8080 npm start               # custom port
 bit-server                        # if linked into ~/bin (see Install above)
 ```
 
-The service has no authentication and binds all interfaces. Run it on a trusted LAN only. It serves JSON and SSE; the only HTML page in the project is the browser QR scanner used by `bit pair`, which the CLI serves on `127.0.0.1:8787` for the duration of a pairing. There is no control web UI and no scheduler.
+The service has no authentication and binds all interfaces. Run it on a trusted LAN only. Open `http://<host>:3000/` for the web UI: it lists the visible devices with their cached state and an on/off button, and an eyeball button in the header shows or hides hidden devices. Clicking a device opens a dialogue with its cached status, an on/off button, a hidden toggle, and its daily or weekly schedule, which runs in the listener host's local time and skips missed times. The only other HTML page in the project is the browser QR scanner used by `bit pair`, which the CLI serves on `127.0.0.1:8787` for the duration of a pairing.
 
 Quick test:
 
