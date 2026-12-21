@@ -30,6 +30,7 @@ There is no build step or linter. Dependencies are installed with `npm install`.
 - `bit-o-matter.js` — CLI entry point (`bit` command), arg parsing, usage
 - `lib/store.js` — Device/WiFi persistence, device type lookup
 - `lib/controller.js` — Lazy matter.js loader, controller factory
+- `lib/bt-guard.js` — Snapshots and restores Bluetooth `connectable` around BLE operations (see Hazard below)
 - `lib/commands.js` — All commands: pair, toggle, list, rename, remove, scan
 - `lib/qr-server.js` — Localhost HTTP server for browser QR scanning
 - `lib/scan-page.js` — HTML template for web pairing UI
@@ -77,7 +78,8 @@ enable without telling BlueZ. Two consequences:
 
 - Every existing link drops. The M585 mouse (LE) comes back on its own. The K380
   keyboard (BR/EDR) has to page the host to return.
-- Page scan stays off after the command exits, so the K380 never can.
+- Page scan can stay off after the command exits, so the K380 never can, unless
+  `connectable` is restored afterward (see below).
   `btmgmt info` shows `connectable` missing from `current settings`,
   `bluetoothctl connect` fails with `br-connection-create-socket`, and the
   journal logs `control_connect_cb ... Host is down (112)`.
@@ -95,7 +97,12 @@ clears that; it cannot reconnect until `connectable` is back on.
 
 The mouse was `Trusted: no` and is now trusted, so it rejoins without a prompt.
 
-Not fixed in code. The BLE paths should read `btmgmt info` before importing
-`@matter/nodejs-ble` and restore `connectable` and the device class in a
-`finally`. Until that exists, run `bit pair` and `bit scan` from ssh, never from
-the console, and expect to re-enable `connectable` afterward.
+`lib/bt-guard.js` guards both BLE paths (`getController({ ble: true })` in
+`lib/controller.js` and `bleScan()` in `lib/commands.js`). It reads
+`btmgmt info` before `@matter/nodejs-ble` is imported and, in a `finally`, runs
+`sudo btmgmt connectable on` if `connectable` was lost. If `btmgmt` cannot be
+read, the operation runs unguarded. The guard restores only `connectable`: it
+does not restore the device class or reconnect dropped HID devices, so links
+still drop during the operation and a BR/EDR keyboard reconnects only when it
+pages the host again (press a key). The ssh recovery above remains the fallback
+if the restore does not take.
