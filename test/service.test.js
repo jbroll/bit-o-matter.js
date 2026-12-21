@@ -1,7 +1,7 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createService } from "../lib/service.js";
-import { setBaseDir, ensureDirs, saveDevices } from "../lib/store.js";
+import { setBaseDir, ensureDirs, saveDevices, loadDevices } from "../lib/store.js";
 import fs from "fs";
 import path from "path";
 import os from "os";
@@ -32,10 +32,10 @@ async function request(server, path, { method = "GET", body } = {}) {
   return { status: res.status, body: await res.json() };
 }
 
-describe("GET /", () => {
+describe("GET /info", () => {
   it("returns service info", async () => {
     const server = await svc.listen();
-    const { status, body } = await request(server, "/");
+    const { status, body } = await request(server, "/info");
     assert.equal(status, 200);
     assert.equal(body.name, "bit-o-matter");
     assert.equal(body.version, "0.1.0");
@@ -46,8 +46,20 @@ describe("GET /", () => {
   it("reports correct thing count", async () => {
     saveDevices({ a: { id: "peer1", endpoint: 1 }, b: { id: "peer2", endpoint: 1 } });
     const server = await svc.listen();
-    const { body } = await request(server, "/");
+    const { body } = await request(server, "/info");
     assert.equal(body.things, 2);
+  });
+});
+
+describe("GET /", () => {
+  it("returns the web UI page", async () => {
+    const server = await svc.listen();
+    const addr = server.address();
+    const res = await fetch(`http://127.0.0.1:${addr.port}/`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type") ?? "", /text\/html/);
+    const html = await res.text();
+    assert.ok(html.includes('id="show-hidden"'));
   });
 });
 
@@ -67,6 +79,26 @@ describe("GET /things", () => {
     assert.equal(body.length, 1);
     assert.equal(body[0].id, "plug1");
     assert.equal(typeof body[0].type, "string");
+  });
+
+  it("includes cached properties and hidden flag, without schedule", async () => {
+    saveDevices({
+      hiddenPlug: { id: "peer1", endpoint: 1, hidden: true },
+      plain: { id: "peer2", endpoint: 1 },
+      live: { id: "peer3", endpoint: 1 },
+    });
+    svc.updateCache("live", "on", true);
+    const server = await svc.listen();
+    const { status, body } = await request(server, "/things");
+    assert.equal(status, 200);
+    const byId = Object.fromEntries(body.map((thing) => [thing.id, thing]));
+    assert.deepEqual(byId.hiddenPlug.properties, {});
+    assert.equal(byId.hiddenPlug.hidden, true);
+    assert.deepEqual(byId.plain.properties, {});
+    assert.equal(byId.plain.hidden, false);
+    assert.deepEqual(byId.live.properties, { on: true });
+    assert.equal(byId.live.hidden, false);
+    for (const thing of body) assert.equal("schedule" in thing, false);
   });
 });
 
@@ -88,6 +120,152 @@ describe("GET /things/:id", () => {
     assert.equal(status, 404);
     assert.equal(body.error, "not_found");
   });
+
+  it("defaults hidden to false and schedule to an empty array", async () => {
+    saveDevices({ plug1: { id: "peer1", endpoint: 1 } });
+    const server = await svc.listen();
+    const { status, body } = await request(server, "/things/plug1");
+    assert.equal(status, 200);
+    assert.equal(body.hidden, false);
+    assert.deepEqual(body.schedule, []);
+  });
+
+  it("returns stored hidden and schedule", async () => {
+    const schedule = [
+      { repeat: "daily", time: "07:30", action: "on" },
+      { repeat: "weekly", day: "mon", time: "08:00", action: "off" },
+    ];
+    saveDevices({ plug1: { id: "peer1", endpoint: 1, hidden: true, schedule } });
+    const server = await svc.listen();
+    const { status, body } = await request(server, "/things/plug1");
+    assert.equal(status, 200);
+    assert.equal(body.hidden, true);
+    assert.deepEqual(body.schedule, schedule);
+  });
+});
+
+describe("PUT /things/:id/settings", () => {
+  it("stores hidden", async () => {
+    saveDevices({ plug1: { id: "peer1", endpoint: 1 } });
+    const server = await svc.listen();
+    const { status } = await request(server, "/things/plug1/settings", {
+      method: "PUT", body: { hidden: true },
+    });
+    assert.equal(status, 204);
+    assert.equal(loadDevices().plug1.hidden, true);
+    const { body } = await request(server, "/things/plug1");
+    assert.equal(body.hidden, true);
+    assert.deepEqual(body.schedule, []);
+  });
+
+  it("stores schedule", async () => {
+    const schedule = [
+      { repeat: "daily", time: "07:30", action: "on" },
+      { repeat: "weekly", day: "mon", time: "08:00", action: "off" },
+    ];
+    saveDevices({ plug1: { id: "peer1", endpoint: 1 } });
+    const server = await svc.listen();
+    const { status } = await request(server, "/things/plug1/settings", {
+      method: "PUT", body: { schedule },
+    });
+    assert.equal(status, 204);
+    assert.deepEqual(loadDevices().plug1.schedule, schedule);
+    const { body } = await request(server, "/things/plug1");
+    assert.deepEqual(body.schedule, schedule);
+  });
+
+  it("partial hidden body leaves stored schedule intact", async () => {
+    const schedule = [{ repeat: "daily", time: "07:30", action: "on" }];
+    saveDevices({ plug1: { id: "peer1", endpoint: 1, schedule } });
+    const server = await svc.listen();
+    const { status } = await request(server, "/things/plug1/settings", {
+      method: "PUT", body: { hidden: true },
+    });
+    assert.equal(status, 204);
+    const stored = loadDevices().plug1;
+    assert.equal(stored.hidden, true);
+    assert.deepEqual(stored.schedule, schedule);
+  });
+
+  it("partial schedule body leaves stored hidden intact", async () => {
+    const schedule = [{ repeat: "weekly", day: "sun", time: "09:15", action: "off" }];
+    saveDevices({ plug1: { id: "peer1", endpoint: 1, hidden: true } });
+    const server = await svc.listen();
+    const { status } = await request(server, "/things/plug1/settings", {
+      method: "PUT", body: { schedule },
+    });
+    assert.equal(status, 204);
+    const stored = loadDevices().plug1;
+    assert.equal(stored.hidden, true);
+    assert.deepEqual(stored.schedule, schedule);
+  });
+
+  it("empty body answers 204 and writes nothing", async () => {
+    saveDevices({ plug1: { id: "peer1", endpoint: 1, hidden: true } });
+    const before = fs.readFileSync(path.join(tmpDir, "devices.json"), "utf8");
+    const server = await svc.listen();
+    const { status } = await request(server, "/things/plug1/settings", {
+      method: "PUT", body: {},
+    });
+    assert.equal(status, 204);
+    assert.equal(fs.readFileSync(path.join(tmpDir, "devices.json"), "utf8"), before);
+  });
+
+  it("returns 404 for unknown thing", async () => {
+    const server = await svc.listen();
+    const { status, body } = await request(server, "/things/nope/settings", {
+      method: "PUT", body: { hidden: true },
+    });
+    assert.equal(status, 404);
+    assert.equal(body.error, "not_found");
+  });
+
+  const invalid = [
+    ["array body", []],
+    ["null body", null],
+    ["non-boolean hidden", { hidden: "yes", schedule: [] }],
+    ["non-array schedule", { hidden: true, schedule: {} }],
+    ["unknown repeat", { schedule: [{ repeat: "monthly", time: "07:30", action: "on" }] }],
+    ["weekly missing day", { schedule: [{ repeat: "weekly", time: "07:30", action: "on" }] }],
+    ["weekly invalid day", { schedule: [{ repeat: "weekly", day: "xyz", time: "07:30", action: "on" }] }],
+    ["daily with day", { schedule: [{ repeat: "daily", day: "mon", time: "07:30", action: "on" }] }],
+    ["non-padded time", { schedule: [{ repeat: "daily", time: "7:30", action: "on" }] }],
+    ["out of range time", { schedule: [{ repeat: "daily", time: "24:00", action: "on" }] }],
+    ["invalid minutes", { schedule: [{ repeat: "daily", time: "23:60", action: "on" }] }],
+    ["invalid action", { schedule: [{ repeat: "daily", time: "07:30", action: "toggle" }] }],
+    ["duplicate daily entries", {
+      schedule: [
+        { repeat: "daily", time: "07:30", action: "on" },
+        { repeat: "daily", time: "07:30", action: "off" },
+      ],
+    }],
+    ["duplicate weekly entries", {
+      schedule: [
+        { repeat: "weekly", day: "mon", time: "07:30", action: "on" },
+        { repeat: "weekly", day: "mon", time: "07:30", action: "off" },
+      ],
+    }],
+  ];
+  for (const [label, body] of invalid) {
+    it(`rejects ${label} with 400 and writes nothing`, async () => {
+      saveDevices({
+        plug1: {
+          id: "peer1",
+          endpoint: 1,
+          hidden: false,
+          schedule: [{ repeat: "weekly", day: "tue", time: "06:00", action: "on" }],
+        },
+      });
+      const before = fs.readFileSync(path.join(tmpDir, "devices.json"), "utf8");
+      const server = await svc.listen();
+      const { status, body: resBody } = await request(server, "/things/plug1/settings", {
+        method: "PUT", body,
+      });
+      assert.equal(status, 400);
+      assert.equal(resBody.error, "invalid_input");
+      assert.equal(fs.readFileSync(path.join(tmpDir, "devices.json"), "utf8"), before);
+    });
+  }
 });
 
 describe("GET /things/:id/properties", () => {
@@ -414,6 +592,54 @@ describe("service with mock controller", () => {
     assert.equal(status, 204);
     assert.ok(decommissioned);
     assert.equal(ctrlSvc.cache.has("plug1"), false);
+  });
+
+  it("applyProperty invokes the controller and updates cache and lastCommand", async () => {
+    saveDevices({ plug1: { id: "peer1", endpoint: 1 } });
+    let invokes = 0;
+    let drained = 0;
+    const mockController = {
+      peers: {
+        get: (id) => id === "peer1" ? {
+          interaction: {
+            invoke() {
+              invokes++;
+              return {
+                async *[Symbol.asyncIterator]() {
+                  try {
+                    yield {};
+                  } finally {
+                    drained++;
+                  }
+                },
+              };
+            },
+          },
+        } : null,
+      },
+    };
+    ctrlSvc = createService({ port: 0, controller: mockController });
+    const written = await ctrlSvc.applyProperty("plug1", "on", true);
+    assert.equal(written, true);
+    assert.deepEqual(ctrlSvc.cache.get("plug1"), { on: true });
+    assert.equal(typeof ctrlSvc.lastCommand.get("plug1"), "number");
+    assert.equal(invokes, 1);
+    assert.equal(drained, 1);
+  });
+
+  it("applyProperty throws on a missing peer and leaves state untouched", async () => {
+    saveDevices({ plug1: { id: "missing", endpoint: 1 } });
+    ctrlSvc = createService({ port: 0, controller: { peers: { get: () => null } } });
+    ctrlSvc.cache.set("plug1", { on: false });
+    await assert.rejects(() => ctrlSvc.applyProperty("plug1", "on", true), /Device not found/);
+    assert.deepEqual(ctrlSvc.cache.get("plug1"), { on: false });
+    assert.equal(ctrlSvc.lastCommand.has("plug1"), false);
+  });
+
+  it("applyProperty throws for an unknown thing", async () => {
+    ctrlSvc = createService({ port: 0 });
+    await assert.rejects(() => ctrlSvc.applyProperty("ghost", "on", true), /Thing not found: ghost/);
+    assert.equal(ctrlSvc.lastCommand.has("ghost"), false);
   });
 });
 
