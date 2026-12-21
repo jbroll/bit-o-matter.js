@@ -1,0 +1,1 @@
+No commit hooks: small repo with no formatter or linter; npm test is the gate.
