@@ -67,3 +67,35 @@ Each patch logs a warning if its regex doesn't match (upstream API change).
 - **BLE capabilities required**: Node binary needs `cap_net_raw+eip,cap_net_admin+eip` for BLE scanning (`sudo setcap 'cap_net_raw+eip cap_net_admin+eip' $(readlink -f $(which node))`).
 - **~2s latency for controller commands** on Pi: Dominated by matter.js import time. List/wifi/rename are ~170ms.
 - **Orphan cleanup**: `pair` automatically deletes orphaned peers (not in devices.json) before commissioning. `remove` decommissions then force-deletes on failure.
+
+## Hazard: BLE commissioning drops the Bluetooth keyboard and mouse
+
+`bit pair` and `bit scan` load `@matter/nodejs-ble`, which drives `hci0` through
+`@stoprocent/noble`'s raw HCI socket. Because the `node` binary carries
+`cap_net_raw`/`cap_net_admin`, noble resets the controller and rewrites scan
+enable without telling BlueZ. Two consequences:
+
+- Every existing link drops. The M585 mouse (LE) comes back on its own. The K380
+  keyboard (BR/EDR) has to page the host to return.
+- Page scan stays off after the command exits, so the K380 never can.
+  `btmgmt info` shows `connectable` missing from `current settings`,
+  `bluetoothctl connect` fails with `br-connection-create-socket`, and the
+  journal logs `control_connect_cb ... Host is down (112)`.
+
+This happened on 2026-09-03 while registering a new plug and left the host with
+no local keyboard. Recovery over ssh:
+
+    sudo btmgmt connectable on
+    bluetoothctl disconnect F4:73:35:3F:23:D6   # only if the link is wedged
+    # then press a key on the K380 so it pages the host
+
+A wedged-but-connected keyboard logs `hidp_report_req_timeout ... GET_REPORT
+request timed out` every 33s in `journalctl -u bluetooth`. Disconnecting it
+clears that; it cannot reconnect until `connectable` is back on.
+
+The mouse was `Trusted: no` and is now trusted, so it rejoins without a prompt.
+
+Not fixed in code. The BLE paths should read `btmgmt info` before importing
+`@matter/nodejs-ble` and restore `connectable` and the device class in a
+`finally`. Until that exists, run `bit pair` and `bit scan` from ssh, never from
+the console, and expect to re-enable `connectable` afterward.
