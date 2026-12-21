@@ -9,7 +9,7 @@ Bit O Matter is a minimal, scriptable controller for Matter devices and Tuya Wi-
 - `bit` (`bit-o-matter.js`): CLI. Creates an ephemeral Matter controller per invocation. Tuya gangs need no controller and are driven straight over the LAN.
 - `bit-server` (`server.js`, `npm start`): persistent REST service. Holds one long-lived Matter controller (BLE off), subscribes to Matter devices, polls Tuya gangs every 5 seconds, and serves cached state over HTTP with an SSE stream. See `SERVICE.md` for the API.
 
-There is no build step, bundler, framework, or linter. Dependencies install with `npm install`. Tests run with `npm test` (`node --test test/*.test.js`, Node's built-in runner; 10 test files). A postinstall script (`postinstall.cjs`) patches matter.js for BLE scan compatibility and WiFi scan tolerance.
+There is no build step, bundler, framework, or linter. Dependencies install with `npm install`. Tests run with `npm test` (`node --test test/*.test.js`, Node's built-in runner; 12 test files). A postinstall script (`postinstall.cjs`) patches matter.js for BLE scan compatibility and WiFi scan tolerance.
 
 ## Running the CLI
 
