@@ -21,4 +21,11 @@ describe("uiPageHtml", () => {
     const html = uiPageHtml();
     assert.doesNotMatch(html, /plug1|seed-switch|password/i);
   });
+  it("device rows are keyboard operable", () => {
+    const html = uiPageHtml();
+    assert.match(html, /var name = document\.createElement\("button"\)/);
+    assert.match(html, /name\.type = "button"/);
+    assert.match(html, /name\.textContent = t\.id/);
+    assert.match(html, /name\.addEventListener\("click", function \(\) \{ openDialog\(t\.id\); \}\)/);
+  });
 });
