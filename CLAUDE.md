@@ -93,6 +93,7 @@ Three patches applied to `node_modules` after install:
 1. **BLE scan filter** — Broadens noble scanning to all peripherals (not just Matter UUID filtered).
 2. **BLE service data length** — Accepts Matter service data of any length, not just 8 bytes.
 3. **WiFi scan tolerance** — Downgrades "device didn't see SSID" from error to warning.
+4. **BLE connect retries** — Raises matter's per-candidate BLE connect attempts from 3 to 30. Espressif plugs drop early connection attempts; 3 tries often exhaust before one connects.
 
 Each patch logs a warning if its regex doesn't match (upstream API change).
 

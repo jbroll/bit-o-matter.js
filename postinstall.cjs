@@ -43,4 +43,15 @@ function patch(file, pattern, replacement, label) {
   );
 });
 
+// Patch 4: BLE connect retries — Espressif plugs often drop the first connection
+// attempts; 3 tries is not enough to establish PASE. Keep retrying.
+["esm", "cjs"].forEach((t) => {
+  patch(
+    `node_modules/@matter/nodejs-ble/dist/${t}/NobleBleChannel.js`,
+    /tryCount > 3/,
+    "tryCount > 30",
+    "BLE connect retries"
+  );
+});
+
 if (failed) process.exit(1);
