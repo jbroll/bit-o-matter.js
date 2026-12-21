@@ -8,15 +8,14 @@ file records host-specific layout only.
 
 | Path | Holds |
 |---|---|
-| `~/src/bit-o-matter.js` | Main checkout, `main` branch |
-| `~/src/bit-o-matter-tuya` | Worktree of the same repo, detached at `origin/main`; the service `WorkingDirectory` |
+| `~/src/bit-o-matter.js` | Only checkout, `main` branch; the service `WorkingDirectory` |
 | `~/.matter-cli/devices.json` | Device registry; source of truth for the table below |
 | `~/.matter-cli/node0/` | Matter fabric and node credentials |
 | `~/.matter-cli/wifi.json` | Saved Wi-Fi credentials |
 | `~/.config/bit-o-matter/secret.env` | Tuya local keys (`0600`, pointed at by `TUYA_SECRETS`); never in the repo |
 
 The unit file is `~/.config/systemd/user/bit-o-matter.service`:
-`WorkingDirectory=%h/src/bit-o-matter-tuya`, `TUYA_SECRETS` and `PORT=3000`
+`WorkingDirectory=%h/src/bit-o-matter.js`, `TUYA_SECRETS` and `PORT=3000`
 in `Environment`, `ExecStart=/usr/bin/node server.js`, restart on failure.
 
 ```bash
@@ -44,17 +43,14 @@ discovery, so a changed lease means editing the registry.
 ## Updating
 
 1. Land the change on a development machine (`land <branch>` pushes `main`).
-2. On `listener`, fetch in both checkouts.
-3. Main checkout: `git merge --ff-only origin/main`.
-4. Service worktree: discard lockfile drift
-   (`git checkout -- package-lock.json`), then
-   `git reset --hard origin/main`.
-5. If `package.json` or `package-lock.json` changed, run `npm install` in
-   the service checkout so the postinstall patches apply to `node_modules`.
-6. `systemctl --user restart bit-o-matter.service`. Boot takes several
+2. On `listener`, in `~/src/bit-o-matter.js`: `git fetch origin`, then
+   `git merge --ff-only origin/main`.
+3. If `package.json` or `package-lock.json` changed, run `npm install` so
+   the postinstall patches apply to `node_modules`.
+4. `systemctl --user restart bit-o-matter.service`. Boot takes several
    seconds while the controller starts; wait for the "listening" line in
    the journal before probing.
-7. Verify: `curl localhost:3000/` and `curl localhost:3000/things`.
+5. Verify: `curl localhost:3000/` and `curl localhost:3000/things`.
 
 ## Host prerequisites
 
