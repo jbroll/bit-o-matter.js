@@ -34,6 +34,7 @@ and the registry disagree, the registry wins.
 
 | Name | Driver | Detail |
 |---|---|---|
+| `plug0` | Matter | `peer15`, endpoint 1, on/off plug |
 | `plug1` | Matter | `peer9`, endpoint 1, on/off plug |
 | `plug2` | Matter | `peer12`, endpoint 1, on/off plug |
 | `plug3` | Matter | `peer13`, endpoint 1, on/off plug |
@@ -55,9 +56,35 @@ discovery, so a changed lease means editing the registry.
    the journal before probing.
 5. Verify: `curl localhost:3000/info` (service info) and `curl localhost:3000/things`.
 
+## Pairing
+
+Pair through the TP-Link UB500 USB adapter (`hci1`, Realtek RTL8761BU),
+not the onboard Bluetooth (`hci0`). Stop the service first, since it holds
+the storage lock, and start it again afterward so it subscribes to the new
+device:
+
+```bash
+systemctl --user stop bit-o-matter.service
+NOBLE_HCI_DEVICE_ID=1 bit pair <name> <manual-code>
+systemctl --user start bit-o-matter.service
+```
+
+The onboard controller (Cypress, on the same chip as `wlan0`) finds
+devices but cannot hold an LE connection: every attempt drops with HCI
+status `0x3E` (Connection Failed to be Established), even with noble in
+exclusive user-channel mode. Wi-Fi coexistence on the shared radio is the
+likely cause; it is untested because `wlan0` is the host's only link to
+192.168.1.x.
+
+If `btmgmt --index 1 power on` fails or noble reports the adapter
+unsupported, `hci1` is soft-blocked: check `/sys/class/rfkill/*/name` for
+`hci1` and write `0` to that entry's `soft` file.
+
 ## Host prerequisites
 
 - The `node` binary carries `cap_net_raw+eip,cap_net_admin+eip` for BLE
   commissioning.
+- The TP-Link UB500 adapter is plugged in and shows as `hci1` in
+  `btmgmt info`. Its firmware is `rtl_bt/rtl8761bu_fw.bin`.
 - `lib/bt-guard.js` restores Bluetooth `connectable` with
   `sudo btmgmt connectable on` after BLE operations.
