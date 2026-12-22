@@ -53,8 +53,9 @@ let stop;
 afterEach(() => stop?.());
 
 async function start(peers, devices, options = {}) {
-  stop = await subscribeAll(mockController(peers), { devices, retry: FAST, ...options });
-  return stop;
+  const subs = await subscribeAll(mockController(peers), { devices, retry: FAST, ...options });
+  stop = subs.stop;
+  return subs;
 }
 
 describe("subscribeAll", () => {
@@ -147,13 +148,36 @@ describe("subscribeAll", () => {
 
   it("stop aborts in-flight attempts and ends retries", async () => {
     const peer = mockPeer("peer1", [ON], ["hang"]);
-    const stopFn = await start([peer], { plug1: { id: "peer1", endpoint: 1 } }, {
+    const subs = await start([peer], { plug1: { id: "peer1", endpoint: 1 } }, {
       retry: { ...FAST, attemptTimeout: 10_000 },
     });
     await until(() => peer.attempts === 1);
-    stopFn();
+    subs.stop();
     assert.equal(peer.contexts[0].abort.aborted, true);
     await new Promise((r) => setTimeout(r, 30));
+    assert.equal(peer.attempts, 1);
+  });
+
+  it("retryNow cuts a backoff wait short", async () => {
+    const peer = mockPeer("peer1", [ON], ["fail", "ok"]);
+    const cache = new Map();
+    const subs = await start([peer], { plug1: { id: "peer1", endpoint: 1 } }, {
+      cache, retry: { ...FAST, initialDelay: 10_000 },
+    });
+    await until(() => peer.attempts === 1);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(subs.retryNow("peer1"), true);
+    await until(() => cache.get("plug1")?.on === true, 100);
+    assert.equal(peer.attempts, 2);
+  });
+
+  it("retryNow leaves a subscribed or unknown peer alone", async () => {
+    const peer = mockPeer("peer1");
+    const subs = await start([peer], { plug1: { id: "peer1", endpoint: 1 } });
+    await until(() => peer.attempts === 1);
+    assert.equal(subs.retryNow("peer1"), false);
+    assert.equal(subs.retryNow("nobody"), false);
+    await new Promise((r) => setTimeout(r, 20));
     assert.equal(peer.attempts, 1);
   });
 

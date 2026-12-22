@@ -17,10 +17,14 @@ async function main() {
 
   const nameOf = (peerId) => Object.entries(loadDevices())
     .find(([, entry]) => entry.driver !== "tuya" && entry.id === peerId)?.[0];
-  const stopSubscriptions = await subscribeAll(controller, {
+  const subscriptions = await subscribeAll(controller, {
     devices: loadDevices(),
     onUpdate: svc.updateCache,
     nameOf,
+  });
+  svc.events.on("interact", ({ thing }) => {
+    const entry = loadDevices()[thing];
+    if (entry && entry.driver !== "tuya") subscriptions.retryNow(entry.id);
   });
 
   const pollOptions = {
@@ -44,7 +48,7 @@ async function main() {
     console.log("Shutting down...");
     stopScheduler();
     stopPoll();
-    stopSubscriptions();
+    subscriptions.stop();
     await svc.close();
     await controller.close();
     process.exit(0);

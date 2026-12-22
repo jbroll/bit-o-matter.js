@@ -643,6 +643,27 @@ describe("service with mock controller", () => {
     assert.equal(body.error, "unreachable");
   });
 
+  it("emits interact on a property write, even when the peer is unreachable", async () => {
+    saveDevices({ plug1: { id: "peer1", endpoint: 1 } });
+    ctrlSvc = createService({ port: 0, controller: { peers: { get: () => null } } });
+    const seen = [];
+    ctrlSvc.events.on("interact", (e) => seen.push(e));
+    const server = await ctrlSvc.listen();
+    await request(server, "/things/plug1/properties/on", { method: "PUT", body: { value: true } });
+    await request(server, "/things/plug1/properties", { method: "PUT", body: { on: true } });
+    await request(server, "/things/plug1/actions/toggle", { method: "POST" });
+    assert.deepEqual(seen, [{ thing: "plug1" }, { thing: "plug1" }, { thing: "plug1" }]);
+  });
+
+  it("does not emit interact for an unknown thing", async () => {
+    ctrlSvc = createService({ port: 0, controller: { peers: { get: () => null } } });
+    const seen = [];
+    ctrlSvc.events.on("interact", (e) => seen.push(e));
+    const server = await ctrlSvc.listen();
+    await request(server, "/things/nope/properties/on", { method: "PUT", body: { value: true } });
+    assert.deepEqual(seen, []);
+  });
+
   it("toggle returns 503 when the matter peer is missing", async () => {
     saveDevices({ plug1: { id: "peer1", endpoint: 1 } });
     ctrlSvc = createService({ port: 0, controller: { peers: { get: () => null } } });
