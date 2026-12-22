@@ -14,9 +14,9 @@ A schedule entry gains one optional field, `jitterMinutes`: an integer count of 
 
 ## Behavior contract
 
-- For each occurrence, the scheduler derives one offset in whole seconds, uniform over −(jitterMinutes×60) to +(jitterMinutes×60) inclusive, so `15` means ±900 seconds.
-- The roll is deterministic per occurrence, derived from the nominal local date, device name, and entry fields. The same occurrence lands on the same second on every 15-second tick and after a restart. Nothing new is persisted.
-- An entry is due from its rolled second for the following 60 seconds. With no jitter that window is exactly the nominal minute, as today. Each occurrence fires at most once.
+- For each occurrence, the scheduler derives one offset in whole seconds from −(jitterMinutes×60) to +(jitterMinutes×60) inclusive, so `15` means ±900 seconds.
+- The roll is deterministic per occurrence, derived from the nominal local date, device name, and entry fields. The same occurrence lands on the same second on every 15-second tick and after a restart. Nothing new is persisted, so a restart after an entry fired, still inside its 60-second window, can fire it again. That residual double-fire risk is accepted to keep jitter stateless.
+- An entry is due from its rolled second for the following 60 seconds. With no jitter that window is exactly the nominal minute, as today. Each occurrence fires at most once within one service-process lifetime.
 - A roll may cross midnight. The nominal date governs the occurrence identity and, for weekly entries, the weekday. The rolled minute may fall on the previous or next calendar day.
 - The web UI schedule form gains a ± minutes box defaulting to empty (no jitter). The schedule list shows the range, for example `Daily 07:30 ±15m — on`.
 
@@ -36,5 +36,5 @@ A schedule entry gains one optional field, `jitterMinutes`: an integer count of 
 - Validation: jitter preserved when above zero, omitted at zero, rejected when negative, above 120, fractional, or a string (`test/scheduler.test.js`, plus one invalid case through the settings API in `test/service.test.js`).
 - Due calculation: a jittered entry is due in exactly one 60-second window inside its ±range, at the same second on repeated evaluation, and again the next occurrence (`test/scheduler.test.js`).
 - Midnight and weekday: a late-night daily entry whose roll crosses midnight is due after midnight with the previous nominal date as its occurrence; a weekly entry rolled back across midnight keeps its nominal weekday (`test/scheduler.test.js`).
-- Fired once: repeated ticks inside the window, including ticks after midnight in the same window, apply the entry exactly once (`test/scheduler.test.js`).
+- Fired once: repeated ticks inside the window, including ticks after midnight in the same window and the scheduler's fired-set cleanup running on the next day, apply the entry exactly once per process (`test/scheduler.test.js`).
 - UI and docs: the form carries the ± minutes input, labels show the range, and `SERVICE.md` plus `CLAUDE.md` describe the field (`test/ui-page.test.js`).
