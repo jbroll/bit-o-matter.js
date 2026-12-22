@@ -67,7 +67,7 @@ The service has no authentication and binds all interfaces (`server.listen(port)
 
 Tuya local keys never enter this directory. They live in `secret.env` outside the checkout, pointed at by `TUYA_SECRETS` (`0600`); without the variable the driver falls back to `secret.env` in the repo root. Registry `ip`/`version` win over `secret.env`; the key always comes from `secret.env`.
 
-The CLI and service share this storage. The service re-reads `devices.json` on every request, every Tuya poll, and every scheduler tick, so Tuya registry edits, `hidden`, and `schedule` take effect without a restart. Matter subscriptions are built once at boot from the registry snapshot, so a newly paired Matter device (paired through either interface) reports no cached properties until the service restarts, and a CLI rename/remove needs a restart to rebuild the subscription mapping. Schedules live on registry entries; there is no separate scheduler state file.
+The CLI and service share this storage. The service re-reads `devices.json` on every request, every Tuya poll, and every scheduler tick, so Tuya registry edits, `hidden`, and `schedule` take effect without a restart. Matter subscriptions are built once at boot from the registry snapshot, so a newly paired Matter device (paired through either interface) reports no cached properties until the service restarts. Each Matter report resolves the peer's current name through `nameOf` (registry lookup in `server.js`), so a rename or remove needs no restart. A CLI rename leaves the new name's cache empty until the next report. Schedules live on registry entries; there is no separate scheduler state file.
 
 ## API patterns (matter.js 0.17.x alpha)
 
@@ -80,10 +80,11 @@ The node-based API, not the legacy `CommissioningController` API.
 - **Pairing**: `controller.peers.commission({passcode, discriminator, timeout: Seconds(120), wifiNetwork, regulatoryCountryCode: "US"})`. The 11-digit manual code is decoded with `ManualPairingCodeCodec`. Orphaned peers (not in `devices.json`) are deleted before commissioning.
 - **Controlling**: `peer.interaction.invoke(Invoke(Invoke.ConcreteCommandRequest({endpoint, cluster, command, fields})))`, drained to completion.
 - **Service properties**: `PUT /things/:id/properties/:prop` with body `{"value": ...}`. Matter writers: `on` (OnOff) and `brightness` (LevelControl `moveToLevel`, 0-100 scaled by 2.54, no transition). Read-only from subscriptions: `hue`, `saturation`, `colorX`, `colorY`, `colorTemperature`. Tuya: `on` only, boolean coercion from `true/false/1/0/"true"/"false"`.
+- **Service rename**: `PUT /things/:id/name` with `{"value": "<new>"}` rewrites the registry key in place, moves `cache` and `lastCommand` entries, and broadcasts SSE `{thing, renamed}`. `409 conflict` on a taken name.
 - **Service settings**: `PUT /things/:id/settings` writes `hidden` and/or `schedule` on the registry entry through `saveDevices()`; absent fields are unchanged, a body with neither writes nothing, and validation failures answer `400 invalid_input`.
 - **Scheduler**: `lib/scheduler.js` ticks every 15s against the re-read registry and fires due daily/weekly entries (host local time, at most once per occurrence, no catch-up, hidden devices included) through `svc.applyProperty`, so cache, SSE, and `lastCommand` updates match an API write.
 - **Service actions**: `POST /things/:id/actions/:action` accepts `toggle` only. Toggle reads `on` from cache (unknown reads as off) and sends the opposite.
-- **Service errors**: uniform `{"error", "message"}` bodies. Codes: `not_found` (404), `invalid_input` (400), `invalid_state` (409, read-only/unknown property), `conflict` (409, duplicate name on pair), `unreachable` (503, missing Matter peer or Tuya LAN/secret failure), `internal` (500, e.g. no controller).
+- **Service errors**: uniform `{"error", "message"}` bodies. Codes: `not_found` (404), `invalid_input` (400), `invalid_state` (409, read-only/unknown property), `conflict` (409, duplicate name on pair or rename), `unreachable` (503, missing Matter peer or Tuya LAN/secret failure), `internal` (500, e.g. no controller).
 - **Shutdown**: CLI `await controller.close()` then exit. Service stops the scheduler, then the Tuya poll, closes SSE/HTTP, then the controller.
 
 ## Postinstall patches (`postinstall.cjs`)

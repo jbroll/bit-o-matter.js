@@ -10,7 +10,7 @@ PORT=8080 npm start               # custom port
 bit-server                        # if installed globally via npm link
 ```
 
-The service shares storage with the CLI (`~/.matter-cli/`). Matter devices paired, removed, or renamed via the CLI are available to the service after a restart, because Matter subscriptions are built once at boot from the registry snapshot. Tuya registry entries are re-read on every request and poll cycle, so gangs need no restart.
+The service shares storage with the CLI (`~/.matter-cli/`). A Matter device paired through either interface reports state only after a restart, because Matter subscriptions are built once at boot. Each report looks up the peer's current name in the registry, so a rename or removal through either interface needs no restart. Tuya registry entries are re-read on every request and poll cycle, so gangs need no restart.
 
 The service has no authentication and binds all interfaces (`server.listen(port)` with no host). Anyone who can reach TCP port 3000 can pair and remove devices and change state. Run it on a trusted LAN only. It serves a single web page at `GET /` plus JSON and SSE. The browser QR scanner belongs to the CLI (`lib/qr-server.js`, `127.0.0.1:8787`, alive only during `bit pair`), not to this service.
 
@@ -75,7 +75,7 @@ Firing goes through the same `applyProperty` path as `PUT /things/:id/properties
 
 ## API Reference
 
-All responses are JSON except the HTML page at `GET /`. Errors use a uniform shape: `{"error": "code", "message": "description"}`. Codes: `not_found` (404), `invalid_input` (400), `invalid_state` (409, read-only or unknown property), `conflict` (409, duplicate name on pair), `unreachable` (503), `internal` (500).
+All responses are JSON except the HTML page at `GET /`. Errors use a uniform shape: `{"error": "code", "message": "description"}`. Codes: `not_found` (404), `invalid_input` (400), `invalid_state` (409, read-only or unknown property), `conflict` (409, duplicate name on pair or rename), `unreachable` (503), `internal` (500).
 
 ### System
 
@@ -85,7 +85,7 @@ The web UI page (`Content-Type: text/html`). It lists the registry devices, each
 
 An eyeball button at the top right toggles whether hidden devices are shown. The filter is page state only: a reload starts with hidden devices hidden, and hiding affects display only, not scheduling.
 
-Clicking a device row opens a dialogue with its type, cached properties as read-only text, the same power button, a hidden toggle, and the device's schedule list with add and remove controls. A schedule entry has a daily or weekly repeat, a `HH:MM` time, and an `on` or `off` action. Editing an entry is remove-plus-add. Turning on `hidden` while hidden devices are not shown closes the dialogue and removes the row.
+Clicking a device row opens a dialogue with its type, a name field with a Rename button, cached properties as read-only text, the same power button, a hidden toggle, and the device's schedule list with add and remove controls. A schedule entry has a daily or weekly repeat, a `HH:MM` time, and an `on` or `off` action. Editing an entry is remove-plus-add. Turning on `hidden` while hidden devices are not shown closes the dialogue and removes the row.
 
 #### `GET /info`
 
@@ -124,6 +124,16 @@ Get a device with its current properties, available actions, hidden flag, and sc
 ```
 
 An entry with neither registry field reads as `hidden: false` and `schedule: []`.
+
+#### `PUT /things/:id/name`
+
+Rename a device. The body is `{"value": "<new name>"}`; the name is trimmed and must be non-empty.
+
+```bash
+curl -X PUT localhost:3000/things/plug1/name -d '{"value": "kitchen"}'
+```
+
+Returns `204 No Content`. The registry key changes in place, so the entry keeps its position, `hidden`, and `schedule`. The cached properties and Tuya-poll suppression move to the new name, and an SSE event `{"thing": "<old>", "renamed": "<new>"}` tells open pages to reload. The same name answers `204` without writing, a name already in use answers `409 conflict`, and an empty or non-string value answers `400 invalid_input`.
 
 #### `PUT /things/:id/settings`
 
@@ -323,7 +333,7 @@ The service and CLI share `~/.matter-cli/`:
 
 Tuya local keys never enter this directory. They live in a `secret.env` outside the checkout, pointed at by `TUYA_SECRETS` (`chmod 600`); without the variable the driver falls back to `secret.env` in the repo root.
 
-The service uses the same `devices.json` as the CLI. Restart the service after pairing a Matter device through either interface, or after removing or renaming one through the CLI, so its subscriptions are built from the current registry. A device paired through `POST /things` exists in the registry at once but reports no cached properties until that restart. Tuya gangs need no restart at any point.
+The service uses the same `devices.json` as the CLI. Restart the service after pairing a Matter device through either interface, so it subscribes to the new peer. A device paired through `POST /things` exists in the registry at once but reports no cached properties until that restart. A rename needs no restart: Matter reports look up the peer's current name in the registry. After a CLI rename the cache under the new name stays empty until the device next reports a change, because only the service's own rename route moves the cache. Tuya gangs need no restart at any point.
 
 ## Shutdown
 

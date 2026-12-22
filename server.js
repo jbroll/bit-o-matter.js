@@ -20,7 +20,9 @@ async function main() {
     // Detached: offline Matter peers retry via sustained subscriptions,
     // and must never block boot or the Tuya poll below.
     console.log("Subscribing to devices in the background...");
-    subscribeAll(controller, svc.cache, devices, svc.updateCache)
+    const nameOf = (peerId) => Object.entries(loadDevices())
+      .find(([, entry]) => entry.driver !== "tuya" && entry.id === peerId)?.[0];
+    subscribeAll(controller, svc.cache, devices, svc.updateCache, nameOf)
       .catch((err) => console.error("subscription loop failed:", err.message));
   }
 

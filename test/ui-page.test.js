@@ -17,6 +17,13 @@ describe("uiPageHtml", () => {
     assert.match(html, /id="schedule-day"/);
     assert.match(html, /\/events/);
   });
+  it("contains a rename form that calls the name route", () => {
+    const html = uiPageHtml();
+    assert.match(html, /id="rename-form"/);
+    assert.match(html, /id="rename-input"/);
+    assert.match(html, /"\/name"/);
+    assert.match(html, /msg\.renamed/);
+  });
   it("bakes in no device names or credentials", () => {
     const html = uiPageHtml();
     assert.doesNotMatch(html, /plug1|seed-switch|password/i);

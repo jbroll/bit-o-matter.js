@@ -144,6 +144,84 @@ describe("GET /things/:id", () => {
   });
 });
 
+describe("PUT /things/:id/name", () => {
+  it("renames the registry entry and carries cache and lastCommand", async () => {
+    saveDevices({ plug1: { id: "peer1", endpoint: 1, hidden: true } });
+    svc.cache.set("plug1", { on: true });
+    svc.lastCommand.set("plug1", 123);
+    const server = await svc.listen();
+    const { status } = await request(server, "/things/plug1/name", {
+      method: "PUT", body: { value: "kitchen" },
+    });
+    assert.equal(status, 204);
+    assert.deepEqual(loadDevices(), { kitchen: { id: "peer1", endpoint: 1, hidden: true } });
+    assert.deepEqual(svc.cache.get("kitchen"), { on: true });
+    assert.equal(svc.cache.has("plug1"), false);
+    assert.equal(svc.lastCommand.get("kitchen"), 123);
+    assert.equal(svc.lastCommand.has("plug1"), false);
+  });
+
+  it("trims the new name", async () => {
+    saveDevices({ plug1: { id: "peer1", endpoint: 1 } });
+    const server = await svc.listen();
+    await request(server, "/things/plug1/name", { method: "PUT", body: { value: "  kitchen " } });
+    assert.deepEqual(Object.keys(loadDevices()), ["kitchen"]);
+  });
+
+  it("emits a rename event", async () => {
+    saveDevices({ plug1: { id: "peer1", endpoint: 1 } });
+    const seen = [];
+    svc.events.on("rename", (e) => seen.push(e));
+    const server = await svc.listen();
+    await request(server, "/things/plug1/name", { method: "PUT", body: { value: "kitchen" } });
+    assert.deepEqual(seen, [{ thing: "plug1", renamed: "kitchen" }]);
+  });
+
+  it("answers 204 and writes nothing when the name is unchanged", async () => {
+    saveDevices({ plug1: { id: "peer1", endpoint: 1 } });
+    const before = fs.readFileSync(path.join(tmpDir, "devices.json"), "utf8");
+    const server = await svc.listen();
+    const { status } = await request(server, "/things/plug1/name", {
+      method: "PUT", body: { value: "plug1" },
+    });
+    assert.equal(status, 204);
+    assert.equal(fs.readFileSync(path.join(tmpDir, "devices.json"), "utf8"), before);
+  });
+
+  it("returns 404 for an unknown thing", async () => {
+    const server = await svc.listen();
+    const { status, body } = await request(server, "/things/nope/name", {
+      method: "PUT", body: { value: "kitchen" },
+    });
+    assert.equal(status, 404);
+    assert.equal(body.error, "not_found");
+  });
+
+  it("returns 409 conflict when the new name is taken", async () => {
+    saveDevices({ plug1: { id: "peer1", endpoint: 1 }, plug2: { id: "peer2", endpoint: 1 } });
+    const server = await svc.listen();
+    const { status, body } = await request(server, "/things/plug1/name", {
+      method: "PUT", body: { value: "plug2" },
+    });
+    assert.equal(status, 409);
+    assert.equal(body.error, "conflict");
+    assert.deepEqual(Object.keys(loadDevices()).sort(), ["plug1", "plug2"]);
+  });
+
+  for (const value of [undefined, "", "   ", 5, null]) {
+    it(`rejects value ${JSON.stringify(value)} with 400`, async () => {
+      saveDevices({ plug1: { id: "peer1", endpoint: 1 } });
+      const server = await svc.listen();
+      const { status, body } = await request(server, "/things/plug1/name", {
+        method: "PUT", body: value === undefined ? {} : { value },
+      });
+      assert.equal(status, 400);
+      assert.equal(body.error, "invalid_input");
+      assert.deepEqual(Object.keys(loadDevices()), ["plug1"]);
+    });
+  }
+});
+
 describe("PUT /things/:id/settings", () => {
   it("stores hidden", async () => {
     saveDevices({ plug1: { id: "peer1", endpoint: 1 } });

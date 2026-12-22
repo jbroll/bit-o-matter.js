@@ -121,6 +121,44 @@ describe("subscribeAll", () => {
     assert.deepEqual(cache.get("plug1"), {});
   });
 
+  it("reports under the name nameOf resolves at report time", async () => {
+    const devices = { plug1: { id: "peer1", endpoint: 1 } };
+    const reports = [
+      { kind: "attr-value", path: { clusterId: 6, attributeId: 0 }, value: true },
+    ];
+    const updates = [];
+    const controller = mockController([mockPeer("peer1", reports)]);
+    await subscribeAll(controller, new Map(), devices,
+      (thingId, prop, value) => updates.push(thingId),
+      (peerId) => (peerId === "peer1" ? "kitchen" : undefined));
+    assert.deepEqual(updates, ["kitchen"]);
+  });
+
+  it("drops reports for a peer nameOf no longer knows", async () => {
+    const devices = { plug1: { id: "peer1", endpoint: 1 } };
+    const reports = [
+      { kind: "attr-value", path: { clusterId: 6, attributeId: 0 }, value: true },
+    ];
+    const updates = [];
+    const controller = mockController([mockPeer("peer1", reports)]);
+    await subscribeAll(controller, new Map(), devices,
+      (thingId) => updates.push(thingId), () => undefined);
+    assert.deepEqual(updates, []);
+  });
+
+  it("falls back to the boot name when nameOf throws", async () => {
+    const devices = { plug1: { id: "peer1", endpoint: 1 } };
+    const reports = [
+      { kind: "attr-value", path: { clusterId: 6, attributeId: 0 }, value: true },
+    ];
+    const updates = [];
+    const controller = mockController([mockPeer("peer1", reports)]);
+    await subscribeAll(controller, new Map(), devices,
+      (thingId) => updates.push(thingId),
+      () => { throw new Error("corrupt registry"); });
+    assert.deepEqual(updates, ["plug1"]);
+  });
+
   it("maps all ColorControl attributes", async () => {
     const cache = new Map();
     const devices = { light1: { id: "peer1", endpoint: 1 } };
