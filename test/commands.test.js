@@ -275,9 +275,9 @@ describe("pair", () => {
     const mockController = {
       peers: {
         [Symbol.iterator]: () => [
-          { id: "peer9", peerAddress: { fabricIndex: 1, nodeId: 1 } },
-          { id: "peer12", peerAddress: { fabricIndex: 1, nodeId: 2 } },
-          { id: "peer13", peerAddress: { fabricIndex: 1, nodeId: 3 } },
+          { id: "peer9", peerAddress: { fabricIndex: 1, nodeId: 1n } },
+          { id: "peer12", peerAddress: { fabricIndex: 1, nodeId: 2n } },
+          { id: "peer13", peerAddress: { fabricIndex: 1, nodeId: 3n } },
         ][Symbol.iterator](),
         commission: async (opts) => {
           capturedOpts = opts;
@@ -288,7 +288,7 @@ describe("pair", () => {
     const { pair } = await import("../lib/commands.js");
     captureLog();
     await pair(mockController, "plug0", "12345678", "3840");
-    assert.equal(capturedOpts.nodeId, 4);
+    assert.strictEqual(capturedOpts.nodeId, 4n);
   });
 
   it("saves device after successful commission", async () => {
