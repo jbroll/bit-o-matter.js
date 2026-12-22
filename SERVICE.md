@@ -81,11 +81,11 @@ All responses are JSON except the HTML page at `GET /`. Errors use a uniform sha
 
 #### `GET /`
 
-The web UI page (`Content-Type: text/html`). It lists the registry devices with their cached `on` state and an explicit on/off button, and subscribes to `/events` for live updates. A device with no reported state shows `unknown`.
+The web UI page (`Content-Type: text/html`). It lists the registry devices, each with one power button that shows the cached `on` state (`on`, `off`, or `unknown` when nothing has been reported) and sends the opposite value when pressed. It subscribes to `/events` for live updates. An `unknown` device turns on when pressed.
 
 An eyeball button at the top right toggles whether hidden devices are shown. The filter is page state only: a reload starts with hidden devices hidden, and hiding affects display only, not scheduling.
 
-Clicking a device row opens a dialogue with its type, cached properties as read-only text, an on/off button, a hidden toggle, and the device's schedule list with add and remove controls. A schedule entry has a daily or weekly repeat, a `HH:MM` time, and an `on` or `off` action. Editing an entry is remove-plus-add. Turning on `hidden` while hidden devices are not shown closes the dialogue and removes the row.
+Clicking a device row opens a dialogue with its type, cached properties as read-only text, the same power button, a hidden toggle, and the device's schedule list with add and remove controls. A schedule entry has a daily or weekly repeat, a `HH:MM` time, and an `on` or `off` action. Editing an entry is remove-plus-add. Turning on `hidden` while hidden devices are not shown closes the dialogue and removes the row.
 
 #### `GET /info`
 
