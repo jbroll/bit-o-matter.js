@@ -15,16 +15,13 @@ async function main() {
   const controller = await getController();
   const svc = createService({ port, controller });
 
-  const devices = loadDevices();
-  if (Object.keys(devices).length > 0) {
-    // Detached: offline Matter peers retry via sustained subscriptions,
-    // and must never block boot or the Tuya poll below.
-    console.log("Subscribing to devices in the background...");
-    const nameOf = (peerId) => Object.entries(loadDevices())
-      .find(([, entry]) => entry.driver !== "tuya" && entry.id === peerId)?.[0];
-    subscribeAll(controller, svc.cache, devices, svc.updateCache, nameOf)
-      .catch((err) => console.error("subscription loop failed:", err.message));
-  }
+  const nameOf = (peerId) => Object.entries(loadDevices())
+    .find(([, entry]) => entry.driver !== "tuya" && entry.id === peerId)?.[0];
+  const stopSubscriptions = await subscribeAll(controller, {
+    devices: loadDevices(),
+    onUpdate: svc.updateCache,
+    nameOf,
+  });
 
   const pollOptions = {
     cache: svc.cache,
@@ -47,6 +44,7 @@ async function main() {
     console.log("Shutting down...");
     stopScheduler();
     stopPoll();
+    stopSubscriptions();
     await svc.close();
     await controller.close();
     process.exit(0);

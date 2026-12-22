@@ -37,12 +37,12 @@ The service has no authentication and binds all interfaces (`server.listen(port)
 
 | Module | Purpose |
 |--------|---------|
-| `server.js` | Entry point. Creates the persistent controller (BLE off), starts subscriptions in the background, takes one Tuya poll, starts the scheduler, then listens. Handles shutdown. |
+| `server.js` | Entry point. Creates the persistent controller (BLE off), starts one Matter subscribe loop per peer, takes one Tuya poll, starts the scheduler, then listens. Handles shutdown. |
 | `lib/controller.js` | Lazy matter.js loader and controller factory, shared with the CLI. |
 | `lib/service.js` | HTTP routing, request handling, state cache, SSE event streaming, shared property-write path. |
 | `lib/ui-page.js` | Self-contained web UI page (`uiPageHtml()`): device list, on/off control, hidden-device eyeball, device dialogue, schedule editor. |
 | `lib/scheduler.js` | Schedule validation and the 15-second tick that fires due daily/weekly entries through the service write path. |
-| `lib/subscriptions.js` | Subscribes to paired devices via Matter protocol. Maps cluster attributes to friendly property names. |
+| `lib/subscriptions.js` | Keeps a subscription open to each paired Matter device, retrying with backoff. Maps cluster attributes to friendly property names. |
 | `lib/properties.js` | Maps property writes to Matter commands (e.g., `on` → OnOff cluster, `brightness` → LevelControl) and to Tuya DP writes. |
 | `lib/tuya.js` | Tuya LAN driver: protocol 3.4/3.5 framing, status query, DP set, `secret.env` parsing. |
 | `lib/tuya-poll.js` | Polls Tuya gangs and feeds changes through the same cache and SSE path. |
@@ -51,7 +51,9 @@ The service has no authentication and binds all interfaces (`server.listen(port)
 
 ### State Cache
 
-On startup, the service subscribes to all paired Matter devices in the background (`subscribeAll(...)` is detached, so an offline peer retrying a sustained subscription never blocks boot, the first Tuya poll, or `listen()`). Matter attribute changes then flow into an in-memory cache:
+On startup, `subscribeAll()` starts one subscribe loop per registered Matter peer and returns at once. The loops are independent, so an unplugged device never delays another device, boot, the first Tuya poll, or `listen()`. Each attempt is abandoned after 60 seconds without an answer. After a failed attempt the loop waits 15 seconds, doubling after each further failure up to 1 hour, with ±25% jitter so peers do not retry in step. A successful subscription resets the delay, and a subscription that later closes (device unplugged, Wi-Fi drop) goes back into the loop. Each failure is logged with the next retry delay, so a registry full of out-of-service devices settles to about one attempt per device per hour.
+
+Matter attribute changes then flow into an in-memory cache:
 
 1. Device reports attribute change via Matter subscription
 2. `subscriptions.js` maps the cluster/attribute to a friendly property name
@@ -341,5 +343,6 @@ The service handles `SIGINT` and `SIGTERM` gracefully:
 
 1. Stops the scheduler
 2. Stops the Tuya poll timer
-3. Closes all SSE connections and stops the HTTP server
-4. Closes the Matter controller (persists state to disk)
+3. Stops the Matter subscribe loops, aborting attempts in flight
+4. Closes all SSE connections and stops the HTTP server
+5. Closes the Matter controller (persists state to disk)

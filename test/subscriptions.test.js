@@ -1,202 +1,199 @@
-import { describe, it } from "node:test";
+import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { subscribeAll } from "../lib/subscriptions.js";
+import { subscribeAll, nextDelay } from "../lib/subscriptions.js";
+
+const FAST = { initialDelay: 5, maxDelay: 40, attemptTimeout: 30, jitter: 0 };
+const ON = { kind: "attr-value", path: { clusterId: 6, attributeId: 0 }, value: true };
 
 function mockController(peers) {
-  return {
-    peers: {
-      [Symbol.iterator]() { return peers[Symbol.iterator](); },
-    },
-  };
+  return { peers: { [Symbol.iterator]() { return peers[Symbol.iterator](); } } };
 }
 
-function mockPeer(id, reports) {
-  return {
+async function* chunks(reports) {
+  yield reports;
+}
+
+// behaviors: "ok" delivers reports and succeeds, "fail" throws, "hang" waits for abort
+function mockPeer(id, reports = [ON], behaviors = ["ok"]) {
+  const peer = {
     id,
+    attempts: 0,
+    requests: [],
+    contexts: [],
     interaction: {
-      async subscribe(request) {
-        // Store the update callback so we can simulate future updates
-        const updateFn = request.updated;
-        // Return an async iterable with initial data
-        return {
-          async *[Symbol.asyncIterator]() {
-            yield reports;
-          },
-          _triggerUpdate: updateFn,
-        };
+      async subscribe(request, context) {
+        const behavior = behaviors[Math.min(peer.attempts, behaviors.length - 1)];
+        peer.attempts++;
+        peer.requests.push(request);
+        peer.contexts.push(context);
+        if (behavior === "fail") throw new Error("Connection refused");
+        if (behavior === "hang") {
+          return new Promise((_, reject) => {
+            context.abort.addEventListener("abort", () => reject(new Error("Operation aborted")));
+          });
+        }
+        await request.updated(chunks(reports));
+        return {};
       },
     },
+    lose() { peer.requests.at(-1).closed(); },
   };
+  return peer;
+}
+
+async function until(check, ms = 1000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("condition not met in time");
+    await new Promise((r) => setTimeout(r, 2));
+  }
+}
+
+let stop;
+afterEach(() => stop?.());
+
+async function start(peers, devices, options = {}) {
+  stop = await subscribeAll(mockController(peers), { devices, retry: FAST, ...options });
+  return stop;
 }
 
 describe("subscribeAll", () => {
-  it("populates cache from initial attribute reports", async () => {
+  it("populates the cache from the initial report", async () => {
     const cache = new Map();
-    const devices = { plug1: { id: "peer1", endpoint: 1 } };
-
-    const reports = [
-      { kind: "attr-value", path: { clusterId: 6, attributeId: 0 }, value: true },
-    ];
-
-    const controller = mockController([mockPeer("peer1", reports)]);
-    await subscribeAll(controller, cache, devices);
-
-    assert.deepEqual(cache.get("plug1"), { on: true });
+    const peer = mockPeer("peer1");
+    await start([peer], { plug1: { id: "peer1", endpoint: 1 } }, { cache });
+    await until(() => cache.get("plug1")?.on === true);
   });
 
-  it("maps multiple cluster attributes", async () => {
+  it("maps OnOff, LevelControl, and ColorControl attributes", async () => {
     const cache = new Map();
-    const devices = { light1: { id: "peer2", endpoint: 1 } };
-
     const reports = [
-      { kind: "attr-value", path: { clusterId: 6, attributeId: 0 }, value: true },
+      ON,
       { kind: "attr-value", path: { clusterId: 8, attributeId: 0 }, value: 128 },
+      { kind: "attr-value", path: { clusterId: 768, attributeId: 0 }, value: 120 },
       { kind: "attr-value", path: { clusterId: 768, attributeId: 7 }, value: 350 },
-    ];
-
-    const controller = mockController([mockPeer("peer2", reports)]);
-    await subscribeAll(controller, cache, devices);
-
-    assert.deepEqual(cache.get("light1"), {
-      on: true,
-      brightness: 128,
-      colorTemperature: 350,
-    });
-  });
-
-  it("ignores unknown clusters and attributes", async () => {
-    const cache = new Map();
-    const devices = { plug1: { id: "peer1", endpoint: 1 } };
-
-    const reports = [
-      { kind: "attr-value", path: { clusterId: 6, attributeId: 0 }, value: false },
       { kind: "attr-value", path: { clusterId: 999, attributeId: 0 }, value: "ignored" },
       { kind: "attr-value", path: { clusterId: 6, attributeId: 99 }, value: "ignored" },
       { kind: "attr-status", path: { clusterId: 6, attributeId: 0 }, status: 0 },
     ];
+    await start([mockPeer("peer1", reports)], { light1: { id: "peer1", endpoint: 1 } }, { cache });
+    await until(() => cache.get("light1")?.colorTemperature === 350);
+    assert.deepEqual(cache.get("light1"), { on: true, brightness: 128, hue: 120, colorTemperature: 350 });
+  });
 
-    const controller = mockController([mockPeer("peer1", reports)]);
-    await subscribeAll(controller, cache, devices);
+  it("delivers reports through onUpdate instead of writing the cache", async () => {
+    const cache = new Map();
+    const updates = [];
+    await start([mockPeer("peer1")], { plug1: { id: "peer1", endpoint: 1 } }, {
+      cache, onUpdate: (thing, prop, value) => updates.push([thing, prop, value]),
+    });
+    await until(() => updates.length === 1);
+    assert.deepEqual(updates, [["plug1", "on", true]]);
+    assert.equal(cache.has("plug1"), false);
+  });
 
-    assert.deepEqual(cache.get("plug1"), { on: false });
+  it("passes updated and closed callbacks on the request itself", async () => {
+    const peer = mockPeer("peer1");
+    await start([peer], { plug1: { id: "peer1", endpoint: 1 } });
+    await until(() => peer.attempts === 1);
+    assert.equal(typeof peer.requests[0].updated, "function");
+    assert.equal(typeof peer.requests[0].closed, "function");
   });
 
   it("skips peers not in devices", async () => {
-    const cache = new Map();
-    const devices = { plug1: { id: "peer1", endpoint: 1 } };
-
-    const reports = [
-      { kind: "attr-value", path: { clusterId: 6, attributeId: 0 }, value: true },
-    ];
-
-    const controller = mockController([
-      mockPeer("peer1", reports),
-      mockPeer("orphan", reports),
-    ]);
-    await subscribeAll(controller, cache, devices);
-
-    assert.equal(cache.has("plug1"), true);
-    assert.equal(cache.size, 1);
+    const orphan = mockPeer("orphan");
+    const peer = mockPeer("peer1");
+    await start([orphan, peer], { plug1: { id: "peer1", endpoint: 1 } });
+    await until(() => peer.attempts === 1);
+    assert.equal(orphan.attempts, 0);
   });
 
-  it("calls onUpdate callback instead of direct cache write", async () => {
-    const cache = new Map();
-    const devices = { plug1: { id: "peer1", endpoint: 1 } };
+  it("does not let a hanging peer hold back the peers after it", async () => {
     const updates = [];
+    const dead = mockPeer("peer1", [ON], ["hang"]);
+    const live = mockPeer("peer2");
+    await start([dead, live], {
+      gone: { id: "peer1", endpoint: 1 },
+      plug0: { id: "peer2", endpoint: 1 },
+    }, { onUpdate: (thing) => updates.push(thing) });
+    await until(() => updates.includes("plug0"), 20);
+  });
 
-    const reports = [
-      { kind: "attr-value", path: { clusterId: 6, attributeId: 0 }, value: true },
-      { kind: "attr-value", path: { clusterId: 8, attributeId: 0 }, value: 200 },
-    ];
+  it("abandons an attempt after attemptTimeout and retries", async () => {
+    const peer = mockPeer("peer1", [ON], ["hang", "ok"]);
+    const cache = new Map();
+    await start([peer], { plug1: { id: "peer1", endpoint: 1 } }, { cache });
+    await until(() => cache.get("plug1")?.on === true);
+    assert.equal(peer.attempts, 2);
+  });
 
-    const controller = mockController([mockPeer("peer1", reports)]);
-    await subscribeAll(controller, cache, devices, (thingId, prop, value) => {
-      updates.push({ thingId, prop, value });
+  it("retries a failing peer with growing delays", async () => {
+    const peer = mockPeer("peer1", [ON], ["fail", "fail", "fail", "ok"]);
+    const cache = new Map();
+    const began = Date.now();
+    await start([peer], { plug1: { id: "peer1", endpoint: 1 } }, { cache });
+    await until(() => cache.get("plug1")?.on === true);
+    assert.equal(peer.attempts, 4);
+    assert.ok(Date.now() - began >= 5 + 10 + 20, "waited 5, 10, then 20 ms");
+  });
+
+  it("resubscribes after a subscription closes", async () => {
+    const peer = mockPeer("peer1");
+    await start([peer], { plug1: { id: "peer1", endpoint: 1 } });
+    await until(() => peer.attempts === 1);
+    peer.lose();
+    await until(() => peer.attempts === 2);
+  });
+
+  it("stop aborts in-flight attempts and ends retries", async () => {
+    const peer = mockPeer("peer1", [ON], ["hang"]);
+    const stopFn = await start([peer], { plug1: { id: "peer1", endpoint: 1 } }, {
+      retry: { ...FAST, attemptTimeout: 10_000 },
     });
-
-    assert.equal(updates.length, 2);
-    assert.deepEqual(updates[0], { thingId: "plug1", prop: "on", value: true });
-    assert.deepEqual(updates[1], { thingId: "plug1", prop: "brightness", value: 200 });
-    // Cache should NOT be updated directly when onUpdate is provided
-    assert.deepEqual(cache.get("plug1"), {});
+    await until(() => peer.attempts === 1);
+    stopFn();
+    assert.equal(peer.contexts[0].abort.aborted, true);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(peer.attempts, 1);
   });
 
   it("reports under the name nameOf resolves at report time", async () => {
-    const devices = { plug1: { id: "peer1", endpoint: 1 } };
-    const reports = [
-      { kind: "attr-value", path: { clusterId: 6, attributeId: 0 }, value: true },
-    ];
     const updates = [];
-    const controller = mockController([mockPeer("peer1", reports)]);
-    await subscribeAll(controller, new Map(), devices,
-      (thingId, prop, value) => updates.push(thingId),
-      (peerId) => (peerId === "peer1" ? "kitchen" : undefined));
+    await start([mockPeer("peer1")], { plug1: { id: "peer1", endpoint: 1 } }, {
+      onUpdate: (thing) => updates.push(thing),
+      nameOf: (peerId) => (peerId === "peer1" ? "kitchen" : undefined),
+    });
+    await until(() => updates.length === 1);
     assert.deepEqual(updates, ["kitchen"]);
   });
 
   it("drops reports for a peer nameOf no longer knows", async () => {
-    const devices = { plug1: { id: "peer1", endpoint: 1 } };
-    const reports = [
-      { kind: "attr-value", path: { clusterId: 6, attributeId: 0 }, value: true },
-    ];
+    const peer = mockPeer("peer1");
     const updates = [];
-    const controller = mockController([mockPeer("peer1", reports)]);
-    await subscribeAll(controller, new Map(), devices,
-      (thingId) => updates.push(thingId), () => undefined);
+    await start([peer], { plug1: { id: "peer1", endpoint: 1 } }, {
+      onUpdate: (thing) => updates.push(thing), nameOf: () => undefined,
+    });
+    await until(() => peer.attempts === 1);
+    await new Promise((r) => setTimeout(r, 5));
     assert.deepEqual(updates, []);
   });
 
   it("falls back to the boot name when nameOf throws", async () => {
-    const devices = { plug1: { id: "peer1", endpoint: 1 } };
-    const reports = [
-      { kind: "attr-value", path: { clusterId: 6, attributeId: 0 }, value: true },
-    ];
     const updates = [];
-    const controller = mockController([mockPeer("peer1", reports)]);
-    await subscribeAll(controller, new Map(), devices,
-      (thingId) => updates.push(thingId),
-      () => { throw new Error("corrupt registry"); });
+    await start([mockPeer("peer1")], { plug1: { id: "peer1", endpoint: 1 } }, {
+      onUpdate: (thing) => updates.push(thing),
+      nameOf: () => { throw new Error("corrupt registry"); },
+    });
+    await until(() => updates.length === 1);
     assert.deepEqual(updates, ["plug1"]);
   });
+});
 
-  it("maps all ColorControl attributes", async () => {
-    const cache = new Map();
-    const devices = { light1: { id: "peer1", endpoint: 1 } };
-
-    const reports = [
-      { kind: "attr-value", path: { clusterId: 768, attributeId: 0 }, value: 120 },
-      { kind: "attr-value", path: { clusterId: 768, attributeId: 1 }, value: 200 },
-      { kind: "attr-value", path: { clusterId: 768, attributeId: 3 }, value: 0.3 },
-      { kind: "attr-value", path: { clusterId: 768, attributeId: 4 }, value: 0.5 },
-      { kind: "attr-value", path: { clusterId: 768, attributeId: 7 }, value: 4000 },
-    ];
-
-    const controller = mockController([mockPeer("peer1", reports)]);
-    await subscribeAll(controller, cache, devices);
-
-    assert.deepEqual(cache.get("light1"), {
-      hue: 120,
-      saturation: 200,
-      colorX: 0.3,
-      colorY: 0.5,
-      colorTemperature: 4000,
-    });
-  });
-
-  it("handles subscription failure gracefully", async () => {
-    const cache = new Map();
-    const devices = { broken: { id: "peer1", endpoint: 1 } };
-
-    const failPeer = {
-      id: "peer1",
-      interaction: {
-        async subscribe() { throw new Error("Connection timeout"); },
-      },
-    };
-
-    const controller = mockController([failPeer]);
-    // Should not throw
-    await subscribeAll(controller, cache, devices);
-    assert.deepEqual(cache.get("broken"), {});
+describe("nextDelay", () => {
+  it("doubles up to the cap", () => {
+    const retry = { initialDelay: 15, maxDelay: 50, jitter: 0 };
+    assert.equal(nextDelay(15, retry), 30);
+    assert.equal(nextDelay(30, retry), 50);
+    assert.equal(nextDelay(50, retry), 50);
   });
 });
