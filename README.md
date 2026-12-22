@@ -51,6 +51,16 @@ bit pair kitchen 12345678 3840 myssid mypass   # explicit, with Wi-Fi credential
 
 Pairing uses BLE to commission the device onto your Wi-Fi network. The browser-based flow opens a local page with a camera QR scanner.
 
+Stop `bit-server` before pairing: it holds the lock on `~/.matter-cli`, and `bit pair` fails with `Storage is locked by another process`. Restart it afterward so it subscribes to the new device.
+
+Pairing uses `hci0` by default. To use another adapter, set `NOBLE_HCI_DEVICE_ID` to its index from `btmgmt info`:
+
+```
+NOBLE_HCI_DEVICE_ID=1 bit pair kitchen 0387-951-7925
+```
+
+Use this when the default controller finds the device but every connection drops with HCI status `0x3E`, as the Raspberry Pi 5 onboard controller does. `bit pair --verbose` shows the per-try errors.
+
 ### Control devices
 
 ```

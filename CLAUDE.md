@@ -100,6 +100,8 @@ Each patch logs a warning if its regex doesn't match (upstream API change).
 ## Key Constraints
 
 - **Hardcoded endpoint 1**: `pair` writes `endpoint: 1` and every Matter invoke/subscribe uses the registry endpoint. Multi-endpoint devices or devices with non-standard endpoints require auto-discovery (not implemented).
+- **BLE adapter choice**: noble uses `hci0` unless `NOBLE_HCI_DEVICE_ID` is set. On `listener` the Pi 5 onboard controller drops every LE connection with `0x3E`, so pairing there uses the USB adapter on `hci1` (see `docs/deployment.md`).
+- **Commissioning nodeId is a bigint**: `pair` passes `nodeId` as a bigint. matter.js CASE compares it with `!==` against the node id in the device's certificate, so a Number fails operational reconnection after Wi-Fi join.
 - **BLE capabilities required**: Node binary needs `cap_net_raw+eip,cap_net_admin+eip` for BLE scanning (`sudo setcap 'cap_net_raw+eip cap_net_admin+eip' $(readlink -f $(which node))`).
 - **~2s latency for CLI controller commands** on Pi: dominated by matter.js import time. `list`/`wifi`/`rename` are ~170ms, and Tuya `on`/`off` skip the controller entirely. The service pays the import once at boot.
 - **Orphan cleanup**: `pair` automatically deletes orphaned peers (not in devices.json) before commissioning, and removes an existing entry for the same physical device. `remove` decommissions (Matter) then force-deletes on failure; for Tuya it unregisters only.
