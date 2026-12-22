@@ -75,6 +75,8 @@ Gangs expose `on` only: any other property name reads as `404` and writes as `40
 
 `lib/scheduler.js` runs in the service process, started beside the Tuya poll and stopped first during shutdown. Every 15 seconds it re-reads the registry and fires each due entry: a daily entry fires when its `HH:MM` equals the current local time, and a weekly entry fires when both its `HH:MM` and weekday match. Entries are evaluated in registry order, and each fires at most once per occurrence: repeated ticks within the same minute do not re-fire, while the next day (daily) or next week (weekly) fires again.
 
+An entry may carry `jitterMinutes` (integer minutes, 0-120). For such an entry the fired second is rolled in whole seconds within ±that range, derived deterministically per occurrence so ticks and restarts agree on the same second. The entry is due for 60 seconds from the rolled second. Rolls may cross midnight, with the nominal day governing the weekday match and the occurrence.
+
 Firing goes through the same `applyProperty` path as `PUT /things/:id/properties/:prop`: it sets `on` through `setProperty`, updates the cache and SSE, and records `lastCommand` so the 2-second Tuya-poll suppression applies as for an API write. Hidden devices fire normally; hiding is a display setting only. A tick with no due entries does nothing. An entry whose device is unreachable logs an error, leaves the cache unchanged, and does not stop other due entries in the same tick. A schedule that arrives in an invalid shape (hand-edited registry) is ignored, and a missed time is skipped: booting later does not catch up. There is no schedule state file.
 
 ## API Reference
@@ -89,7 +91,7 @@ The web UI page (`Content-Type: text/html`). It lists the registry devices, each
 
 An eyeball button at the top right toggles whether hidden devices are shown. The filter is page state only: a reload starts with hidden devices hidden, and hiding affects display only, not scheduling.
 
-Clicking a device row opens a dialogue with its type, a name field with a Rename button, cached properties as read-only text, the same power button, a hidden toggle, and the device's schedule list with add and remove controls. A schedule entry has a daily or weekly repeat, a `HH:MM` time, and an `on` or `off` action. Editing an entry is remove-plus-add. Turning on `hidden` while hidden devices are not shown closes the dialogue and removes the row.
+Clicking a device row opens a dialogue with its type, a name field with a Rename button, cached properties as read-only text, the same power button, a hidden toggle, and the device's schedule list with add and remove controls. A schedule entry has a daily or weekly repeat, a `HH:MM` time, an `on` or `off` action, and optional `jitterMinutes`. Editing an entry is remove-plus-add. Turning on `hidden` while hidden devices are not shown closes the dialogue and removes the row.
 
 #### `GET /info`
 
@@ -123,7 +125,7 @@ Get a device with its current properties, available actions, hidden flag, and sc
   "properties": {"on": true},
   "actions": ["toggle"],
   "hidden": false,
-  "schedule": [{"repeat": "daily", "time": "07:30", "action": "on"}]
+  "schedule": [{"repeat": "daily", "time": "07:30", "action": "on", "jitterMinutes": 15}]
 }
 ```
 

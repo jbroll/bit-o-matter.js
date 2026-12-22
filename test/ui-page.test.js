@@ -15,6 +15,8 @@ describe("uiPageHtml", () => {
     assert.match(html, /type="time"/);
     assert.match(html, /weekly/);
     assert.match(html, /id="schedule-day"/);
+    assert.match(html, /id="schedule-jitter"/);
+    assert.match(html, /entry\.jitterMinutes \? " ±"/);
     assert.match(html, /\/events/);
   });
   it("contains a rename form that calls the name route", () => {
