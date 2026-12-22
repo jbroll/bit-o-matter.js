@@ -19,8 +19,8 @@ const devices = {
   ]},
 };
 
-const plugDaily = { thing: "plug1", repeat: "daily", day: undefined, time: "07:30", action: "on" };
-const plugWeeklyMon = { thing: "plug1", repeat: "weekly", day: "mon", time: "07:30", action: "off" };
+const plugDaily = { thing: "plug1", repeat: "daily", day: undefined, time: "07:30", action: "on", occurrence: "2026-12-21" };
+const plugWeeklyMon = { thing: "plug1", repeat: "weekly", day: "mon", time: "07:30", action: "off", occurrence: "2026-12-21" };
 
 async function flush() {
   for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -40,6 +40,20 @@ describe("validateSchedule", () => {
     assert.notEqual(result[0], schedule[0]);
     assert.notEqual(result[1], schedule[1]);
     assert.ok(!("day" in result[0]));
+  });
+
+  it("round-trips jitterMinutes on daily and weekly entries", () => {
+    const schedule = [
+      { repeat: "daily", time: "07:30", action: "on", jitterMinutes: 15 },
+      { repeat: "weekly", day: "mon", time: "08:00", action: "off", jitterMinutes: 120 },
+    ];
+    assert.deepEqual(validateSchedule(schedule), schedule);
+  });
+
+  it("drops jitterMinutes 0 from the normalized copy", () => {
+    const result = validateSchedule([{ repeat: "daily", time: "07:30", action: "on", jitterMinutes: 0 }]);
+    assert.deepEqual(result, [{ repeat: "daily", time: "07:30", action: "on" }]);
+    assert.ok(!("jitterMinutes" in result[0]));
   });
 
   it("allows the same time on daily and different weekdays", () => {
@@ -70,6 +84,10 @@ describe("validateSchedule", () => {
         { repeat: "weekly", day: "mon", time: "07:30", action: "on" },
         { repeat: "weekly", day: "mon", time: "07:30", action: "off" },
       ], /duplicate/i],
+      ["jitterMinutes -1", [{ repeat: "daily", time: "07:30", action: "on", jitterMinutes: -1 }], /jitterMinutes/],
+      ["jitterMinutes 121", [{ repeat: "daily", time: "07:30", action: "on", jitterMinutes: 121 }], /jitterMinutes/],
+      ["jitterMinutes 1.5", [{ repeat: "daily", time: "07:30", action: "on", jitterMinutes: 1.5 }], /jitterMinutes/],
+      ["jitterMinutes string", [{ repeat: "daily", time: "07:30", action: "on", jitterMinutes: "15" }], /jitterMinutes/],
     ];
     for (const [name, input, message] of cases) {
       assert.throws(() => validateSchedule(input), message, name);
@@ -87,8 +105,23 @@ describe("dueEntries", () => {
   });
 
   it("fires daily entries on the next day and weekly entries again the following week", () => {
-    assert.deepEqual(dueEntries(devices, new Date(2026, 11, 22, 7, 30)), [plugDaily]);
-    assert.deepEqual(dueEntries(devices, new Date(2026, 11, 28, 7, 30)), [plugDaily, plugWeeklyMon]);
+    assert.deepEqual(dueEntries(devices, new Date(2026, 11, 22, 7, 30)), [{ ...plugDaily, occurrence: "2026-12-22" }]);
+    assert.deepEqual(dueEntries(devices, new Date(2026, 11, 28, 7, 30)), [
+      { ...plugDaily, occurrence: "2026-12-28" },
+      { ...plugWeeklyMon, occurrence: "2026-12-28" },
+    ]);
+  });
+
+  it("never fires entries with invalid jitterMinutes at the nominal minute", () => {
+    const bad = {
+      badjitter1: { id: "peer1", endpoint: 1, schedule: [
+        { repeat: "daily", time: "07:30", action: "on", jitterMinutes: 121 },
+      ]},
+      badjitter2: { id: "peer2", endpoint: 1, schedule: [
+        { repeat: "daily", time: "07:30", action: "on", jitterMinutes: "15" },
+      ]},
+    };
+    assert.deepEqual(dueEntries(bad, at(7, 30)), []);
   });
 
   it("ignores malformed schedules but still fires hidden devices", () => {
@@ -101,7 +134,7 @@ describe("dueEntries", () => {
     assert.deepEqual(dueEntries(withHidden, at(7, 30)), [
       plugDaily,
       plugWeeklyMon,
-      { thing: "secret1", repeat: "weekly", day: "mon", time: "07:30", action: "on" },
+      { thing: "secret1", repeat: "weekly", day: "mon", time: "07:30", action: "on", occurrence: "2026-12-21" },
     ]);
   });
 });
@@ -151,6 +184,112 @@ describe("runDueOnce", () => {
 
     await runDueOnce({ devices, now: at(7, 30), fired, apply });
     assert.deepEqual(applied, ["plug1:on", "plug1:off"]);
+  });
+});
+
+describe("jittered entries", () => {
+  function scan(scanDevices, from, to, thing) {
+    const hits = [];
+    for (let t = new Date(from); t <= to; t = new Date(t.getTime() + 15000)) {
+      for (const entry of dueEntries(scanDevices, t)) {
+        if (!thing || entry.thing === thing) hits.push({ at: new Date(t), entry });
+      }
+    }
+    return hits;
+  }
+
+  function assertConsecutiveRun(hits) {
+    for (let i = 1; i < hits.length; i++) {
+      assert.equal(hits[i].at - hits[i - 1].at, 15000);
+    }
+  }
+
+  const jitterDaily = {
+    plug1: { id: "peer1", endpoint: 1, schedule: [
+      { repeat: "daily", time: "07:30", action: "on", jitterMinutes: 30 },
+    ]},
+  };
+
+  it("is due for one 60-second window rolled within ±30 minutes", () => {
+    const hits = scan(jitterDaily, new Date(2026, 11, 21, 7, 0, 0), new Date(2026, 11, 21, 8, 1, 0), "plug1");
+    assert.equal(hits.length, 4);
+    assertConsecutiveRun(hits);
+    assert.ok(hits[0].at >= new Date(2026, 11, 21, 7, 0, 0));
+    assert.ok(hits[0].at <= new Date(2026, 11, 21, 8, 0, 0));
+    for (const hit of hits) assert.equal(hit.entry.occurrence, "2026-12-21");
+    assert.deepEqual(dueEntries(jitterDaily, hits[0].at), dueEntries(jitterDaily, hits[0].at));
+    assert.deepEqual(dueEntries(jitterDaily, hits[0].at), [hits[0].entry]);
+  });
+
+  it("is due again the next day with that day's occurrence", () => {
+    const hits = scan(jitterDaily, new Date(2026, 11, 22, 7, 0, 0), new Date(2026, 11, 22, 8, 1, 0), "plug1");
+    assert.equal(hits.length, 4);
+    assertConsecutiveRun(hits);
+    for (const hit of hits) assert.equal(hit.entry.occurrence, "2026-12-22");
+  });
+
+  it("rolls past midnight keeping the nominal occurrence", () => {
+    const midnightDevices = {
+      plug1: { id: "peer1", endpoint: 1, schedule: [
+        { repeat: "daily", time: "23:58", action: "on", jitterMinutes: 10 },
+      ]},
+    };
+    const hits = scan(midnightDevices, new Date(2026, 11, 21, 23, 48, 0), new Date(2026, 11, 22, 0, 10, 0), "plug1");
+    assert.ok(hits.length > 0);
+    for (const hit of hits) assert.equal(hit.entry.occurrence, "2026-12-21");
+    assert.ok(hits.some((hit) => hit.at.getDate() === 22));
+  });
+
+  it("rolls a weekly entry back before midnight keeping nominal day and occurrence", () => {
+    const weeklyDevices = {
+      plug1: { id: "peer1", endpoint: 1, schedule: [
+        { repeat: "weekly", day: "mon", time: "00:01", action: "off", jitterMinutes: 10 },
+      ]},
+    };
+    const hits = scan(weeklyDevices, new Date(2026, 11, 20, 23, 52, 0), new Date(2026, 11, 21, 0, 12, 0), "plug1");
+    assert.ok(hits.some((hit) => hit.at < new Date(2026, 11, 21, 0, 0, 0)));
+    for (const hit of hits) {
+      assert.equal(hit.entry.day, "mon");
+      assert.equal(hit.entry.occurrence, "2026-12-21");
+    }
+  });
+
+  it("runDueOnce fires a jittered entry exactly once across its window", async () => {
+    const hits = scan(jitterDaily, new Date(2026, 11, 21, 7, 0, 0), new Date(2026, 11, 21, 8, 1, 0), "plug1");
+    const fired = new Set();
+    const calls = [];
+    const apply = async (thing, entry) => { calls.push({ thing, entry }); };
+    for (const hit of hits) {
+      await runDueOnce({ devices: jitterDaily, now: hit.at, fired, apply });
+    }
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].entry.jitterMinutes, 30);
+    assert.equal(calls[0].entry.occurrence, "2026-12-21");
+  });
+
+  it("startScheduler fires an entry rolled past midnight exactly once", async () => {
+    mock.timers.enable({ apis: ["setInterval"] });
+    const midnightDevices = {
+      plug1: { id: "peer1", endpoint: 1, schedule: [
+        { repeat: "daily", time: "23:58", action: "on", jitterMinutes: 10 },
+      ]},
+    };
+    let current = new Date(2026, 11, 22, 0, 3, 50);
+    const calls = [];
+    const stop = startScheduler({
+      getDevices: () => midnightDevices,
+      apply: async (thing, entry) => { calls.push({ thing, entry }); },
+      intervalMs: 15000,
+      now: () => current,
+    });
+
+    mock.timers.tick(15000);
+    await flush();
+    mock.timers.tick(15000);
+    await flush();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].entry.occurrence, "2026-12-21");
+    stop();
   });
 });
 

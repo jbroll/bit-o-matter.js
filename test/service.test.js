@@ -311,6 +311,7 @@ describe("PUT /things/:id/settings", () => {
     ["out of range time", { schedule: [{ repeat: "daily", time: "24:00", action: "on" }] }],
     ["invalid minutes", { schedule: [{ repeat: "daily", time: "23:60", action: "on" }] }],
     ["invalid action", { schedule: [{ repeat: "daily", time: "07:30", action: "toggle" }] }],
+    ["jitterMinutes 121", { schedule: [{ repeat: "daily", time: "07:30", action: "on", jitterMinutes: 121 }] }],
     ["duplicate daily entries", {
       schedule: [
         { repeat: "daily", time: "07:30", action: "on" },
