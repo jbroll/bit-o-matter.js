@@ -53,6 +53,8 @@ The service has no authentication and binds all interfaces (`server.listen(port)
 
 On startup, `subscribeAll()` starts one subscribe loop per registered Matter peer and returns at once. The loops are independent, so an unplugged device never delays another device, boot, the first Tuya poll, or `listen()`. Each attempt is abandoned after 60 seconds without an answer. After a failed attempt the loop waits 15 seconds, doubling after each further failure up to 1 hour, with ±25% jitter so peers do not retry in step. A successful subscription resets the delay, and a subscription that later closes (device unplugged, Wi-Fi drop) goes back into the loop. Each failure is logged with the next retry delay, so a registry full of out-of-service devices settles to about one attempt per device per hour. A write to a device through the service (property `PUT`, batch `PUT`, the toggle action, or a scheduled entry) cuts that device's wait short: the service emits an `interact` event, and if the device's loop is waiting out a delay it attempts at once and its delay resets to 15 seconds. A device that is subscribed or mid-attempt is left alone.
 
+matter.js adds data-version filters to each subscribe request, so a device leaves clusters it has not changed since the controller last stored them out of its initial report. After each successful subscribe the service therefore seeds the cache from the controller's stored state for the device's endpoint (`on`, `brightness`, and the color properties), through the same path as a report.
+
 Matter attribute changes then flow into an in-memory cache:
 
 1. Device reports attribute change via Matter subscription

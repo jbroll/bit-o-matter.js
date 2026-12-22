@@ -93,6 +93,23 @@ describe("subscribeAll", () => {
     assert.equal(cache.has("plug1"), false);
   });
 
+  it("seeds from the controller's stored state when the initial report is empty", async () => {
+    const peer = mockPeer("peer1", []);
+    const stored = {
+      onOff: { onOff: false },
+      levelControl: { currentLevel: 200 },
+      colorControl: { currentHue: 10, colorTemperatureMireds: 370 },
+    };
+    peer.endpoints = {
+      has: (n) => n === 1,
+      for: () => ({ maybeStateOf: (behavior) => stored[behavior] }),
+    };
+    const cache = new Map();
+    await start([peer], { plug1: { id: "peer1", endpoint: 1 } }, { cache });
+    await until(() => cache.get("plug1")?.on === false);
+    assert.deepEqual(cache.get("plug1"), { on: false, brightness: 200, hue: 10, colorTemperature: 370 });
+  });
+
   it("passes updated and closed callbacks on the request itself", async () => {
     const peer = mockPeer("peer1");
     await start([peer], { plug1: { id: "peer1", endpoint: 1 } });
