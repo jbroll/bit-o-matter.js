@@ -1,6 +1,8 @@
 # Deployment
 
-Two hosts run the service, each with its own registry and Matter identity.
+Two hosts run the service. `zerocam` started from a copy of `listener`'s
+registry, Matter identity (`node0/`), and Tuya keys, so either can control any
+device registered before 2026-12-22 that is on its network.
 Their pages link to each other through `SERVICE_NAME` and `SERVICE_LINKS`.
 
 | Host | Name | Address |
@@ -103,7 +105,7 @@ unsupported, `hci1` is soft-blocked: check `/sys/class/rfkill/*/name` for
 
 Raspberry Pi Zero 2 W, Debian 13, for the plugs on the `springcottage` Wi-Fi.
 Same checkout path, unit path, and update steps as `listener`, with
-`npm ci` in place of `npm install`. The unit has no `TUYA_SECRETS`, and runs
+`npm ci` in place of `npm install`. The unit runs
 node with `--optimize-for-size --max-semi-space-size=1` to save memory.
 
 - **Wi-Fi**: NetworkManager profiles `springcottage` and `lucky7` (home).
@@ -114,3 +116,14 @@ node with `--optimize-for-size --max-semi-space-size=1` to save memory.
 - **Isolation**: `/usr/local/sbin/gpu-firewall-apply` on `gpu` lets the laptop
   (10.42.0.2) and tablet (10.42.0.3) reach ports 22 and 3000 on `zerocam`, and
   drops every connection `zerocam` opens over the VPN.
+
+The copy is not kept in sync. A device paired, renamed, or removed on one host
+does not change on the other, and pairing on both hosts gives different
+devices the same peer id. Pair new Matter devices on `listener`, then stop both
+services and copy `node0/` (without `matter.pid` and `matter.lock`) and
+`devices.json` across. That overwrites changes made on `zerocam`. Schedules are
+left out of the copy: set them on the host at the device's site.
+
+Moving a device keeps its registration but not its Wi-Fi. It must be able to
+join the new site's network, and a Tuya entry's `ip` in `devices.json` must
+match its address there.
