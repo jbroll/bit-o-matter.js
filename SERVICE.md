@@ -52,6 +52,7 @@ The service has no authentication and binds all interfaces (`server.listen(port)
 | `lib/properties.js` | Maps property writes to Matter commands (e.g., `on` → OnOff cluster, `brightness` → LevelControl) and to Tuya DP writes. |
 | `lib/tuya.js` | Tuya LAN driver: protocol 3.4/3.5 framing, status query, DP set, `secret.env` parsing. |
 | `lib/tuya-poll.js` | Polls Tuya gangs and feeds changes through the same cache and SSE path. |
+| `lib/tuya-discovery.js` | Listens on UDP 6667 for Tuya announcements and updates changed addresses in the registry. |
 | `lib/commands.js` | Shared with CLI: `pair`, `toggle`, `remove`. Accepts controller as argument. |
 | `lib/store.js` | Shared with CLI: device and WiFi persistence. |
 

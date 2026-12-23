@@ -6,6 +6,7 @@ import { getController } from "./lib/controller.js";
 import { createService } from "./lib/service.js";
 import { subscribeAll } from "./lib/subscriptions.js";
 import { pollTuyaOnce, startTuyaPoll } from "./lib/tuya-poll.js";
+import { startTuyaDiscovery } from "./lib/tuya-discovery.js";
 import { startScheduler } from "./lib/scheduler.js";
 import { parseLinks } from "./lib/ui-page.js";
 
@@ -38,6 +39,7 @@ async function main() {
   };
   await pollTuyaOnce(pollOptions);
   const stopPoll = startTuyaPoll(pollOptions);
+  const discovery = startTuyaDiscovery();
   const stopScheduler = startScheduler({
     getDevices: loadDevices,
     apply: async (thing, entry) => {
@@ -52,6 +54,7 @@ async function main() {
     console.log("Shutting down...");
     stopScheduler();
     stopPoll();
+    await discovery.stop();
     subscriptions.stop();
     await svc.close();
     await controller.close();

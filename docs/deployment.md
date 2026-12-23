@@ -53,8 +53,7 @@ and the registry disagree, the registry wins.
 | `seed-switch-1`..`4` | Tuya | `192.168.1.247`, version 3.5, DPs 1-4, device `eb256d820542a3101e5qcp` |
 | `4-433-2-1`..`4` | Tuya | `192.168.1.245`, version 3.4, DPs 1-4, device `eb65a10f86c07c2debegbt` |
 
-Reserve the Tuya switch addresses in the router; there is no subnet
-discovery, so a changed lease means editing the registry.
+The service updates a Tuya switch's address in the registry when it changes.
 
 ## Updating
 
@@ -113,6 +112,8 @@ node with `--optimize-for-size --max-semi-space-size=1` to save memory.
   `symon.rkroll.com:51820`. The key is `/etc/wireguard/zerocam.key`.
   `wg-reresolve.timer` looks the name up again when the handshake is stale.
 - **Host firewall**: `/etc/nftables.conf` accepts port 3000 on `wg0` only.
+  On `wlan0` it accepts UDP 5353 and 5540 (Matter) and 6667 (Tuya
+  announcements).
 - **Isolation**: `/usr/local/sbin/gpu-firewall-apply` on `gpu` lets the laptop
   (10.42.0.2) and tablet (10.42.0.3) reach ports 22 and 3000 on `zerocam`, and
   drops every connection `zerocam` opens over the VPN.
@@ -125,5 +126,4 @@ services and copy `node0/` (without `matter.pid` and `matter.lock`) and
 left out of the copy: set them on the host at the device's site.
 
 Moving a device keeps its registration but not its Wi-Fi. It must be able to
-join the new site's network, and a Tuya entry's `ip` in `devices.json` must
-match its address there.
+join the new site's network. Its address there is picked up automatically.
