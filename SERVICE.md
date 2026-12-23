@@ -10,6 +10,12 @@ PORT=8080 npm start               # custom port
 bit-server                        # if installed globally via npm link
 ```
 
+`SERVICE_NAME` sets the name shown as the page heading and browser tab title (default: the hostname). `SERVICE_LINKS` puts links to other services in the page header, as comma-separated `name=url` pairs. Use addresses the browser can reach. An invalid entry stops the service at startup.
+
+```bash
+SERVICE_NAME=Home SERVICE_LINKS="Cottage=http://10.0.0.4:3000,Shop=http://10.0.0.5:3000" npm start
+```
+
 The service shares storage with the CLI (`~/.matter-cli/`). A Matter device paired through either interface reports state only after a restart, because Matter subscriptions are built once at boot. Each report looks up the peer's current name in the registry, so a rename or removal through either interface needs no restart. Tuya registry entries are re-read on every request and poll cycle, so gangs need no restart.
 
 The service has no authentication and binds all interfaces (`server.listen(port)` with no host). Anyone who can reach TCP port 3000 can pair and remove devices and change state. Run it on a trusted LAN only. It serves a single web page at `GET /` plus JSON and SSE. The browser QR scanner belongs to the CLI (`lib/qr-server.js`, `127.0.0.1:8787`, alive only during `bit pair`), not to this service.
@@ -87,7 +93,7 @@ All responses are JSON except the HTML page at `GET /`. Errors use a uniform sha
 
 #### `GET /`
 
-The web UI page (`Content-Type: text/html`). It lists the registry devices, each with one power button that shows the cached `on` state (`on`, `off`, or `unknown` when nothing has been reported) and sends the opposite value when pressed. It subscribes to `/events` for live updates. An `unknown` device turns on when pressed.
+The web UI page (`Content-Type: text/html`), headed by the service name with links to the services in `SERVICE_LINKS`. It lists the registry devices, each with one power button that shows the cached `on` state (`on`, `off`, or `unknown` when nothing has been reported) and sends the opposite value when pressed. It subscribes to `/events` for live updates. An `unknown` device turns on when pressed.
 
 An eyeball button at the top right toggles whether hidden devices are shown. The filter is page state only: a reload starts with hidden devices hidden, and hiding affects display only, not scheduling.
 
@@ -95,10 +101,10 @@ Clicking a device row opens a dialogue with its type, a name field with a Rename
 
 #### `GET /info`
 
-Service info.
+Service info. `service` is `SERVICE_NAME` or the hostname, and `links` is the parsed `SERVICE_LINKS`.
 
 ```json
-{"name": "bit-o-matter", "version": "0.1.0", "things": 3, "uptime": 3600}
+{"name": "bit-o-matter", "service": "Home", "links": [{"name": "Cottage", "url": "http://10.0.0.4:3000/"}], "version": "0.1.0", "things": 3, "uptime": 3600}
 ```
 
 ### Things

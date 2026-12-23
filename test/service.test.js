@@ -43,6 +43,22 @@ describe("GET /info", () => {
     assert.equal(typeof body.uptime, "number");
   });
 
+  it("reports the service name and links, and shows them on the page", async () => {
+    const links = [{ name: "Cottage", url: "http://10.0.0.4:3000/" }];
+    const named = createService({ port: 0, name: "Home", links });
+    const server = await named.listen();
+    try {
+      const { body } = await request(server, "/info");
+      assert.equal(body.service, "Home");
+      assert.deepEqual(body.links, links);
+      const html = await (await fetch(`http://127.0.0.1:${server.address().port}/`)).text();
+      assert.match(html, /<h1>Home<\/h1>/);
+      assert.match(html, />Cottage<\/a>/);
+    } finally {
+      await named.close();
+    }
+  });
+
   it("reports correct thing count", async () => {
     saveDevices({ a: { id: "peer1", endpoint: 1 }, b: { id: "peer2", endpoint: 1 } });
     const server = await svc.listen();

@@ -1,4 +1,14 @@
-# Deployment on listener
+# Deployment
+
+Two hosts run the service, each with its own registry and Matter identity.
+Their pages link to each other through `SERVICE_NAME` and `SERVICE_LINKS`.
+
+| Host | Name | Address |
+|---|---|---|
+| `listener` | Home | `http://192.168.1.166:3000` |
+| `zerocam` | Spring Cottage | `http://10.42.0.4:3000`, VPN only |
+
+# listener
 
 The service runs on `listener` (192.168.1.166) as an enabled systemd user
 unit. Generic operation is documented in `README.md` and `SERVICE.md`; this
@@ -15,8 +25,8 @@ file records host-specific layout only.
 | `~/.config/bit-o-matter/secret.env` | Tuya local keys (`0600`, pointed at by `TUYA_SECRETS`); never in the repo |
 
 The unit file is `~/.config/systemd/user/bit-o-matter.service`:
-`WorkingDirectory=%h/src/bit-o-matter.js`, `TUYA_SECRETS` and `PORT=3000`
-in `Environment`, `ExecStart=/usr/bin/node server.js`, restart on failure.
+`WorkingDirectory=%h/src/bit-o-matter.js`, `TUYA_SECRETS`, `PORT=3000`,
+`SERVICE_NAME` and `SERVICE_LINKS` in `Environment`, `ExecStart=/usr/bin/node server.js`, restart on failure.
 
 The service has no authentication and binds all interfaces, so port 3000
 answers on every LAN address of this host. Keep it on the trusted LAN.
@@ -88,3 +98,19 @@ unsupported, `hci1` is soft-blocked: check `/sys/class/rfkill/*/name` for
   `btmgmt info`. Its firmware is `rtl_bt/rtl8761bu_fw.bin`.
 - `lib/bt-guard.js` restores Bluetooth `connectable` with
   `sudo btmgmt connectable on` after BLE operations.
+
+# zerocam
+
+Raspberry Pi Zero 2 W, Debian 13, for the plugs on the `springcottage` Wi-Fi.
+Same checkout path, unit path, and update steps as `listener`, with
+`npm ci` in place of `npm install`. The unit has no `TUYA_SECRETS`, and runs
+node with `--optimize-for-size --max-semi-space-size=1` to save memory.
+
+- **Wi-Fi**: NetworkManager profiles `springcottage` and `lucky7` (home).
+- **VPN**: `wg-quick@wg0`, address 10.42.0.4, dials `gpu` at
+  `symon.rkroll.com:51820`. The key is `/etc/wireguard/zerocam.key`.
+  `wg-reresolve.timer` looks the name up again when the handshake is stale.
+- **Host firewall**: `/etc/nftables.conf` accepts port 3000 on `wg0` only.
+- **Isolation**: `/usr/local/sbin/gpu-firewall-apply` on `gpu` lets the laptop
+  (10.42.0.2) and tablet (10.42.0.3) reach ports 22 and 3000 on `zerocam`, and
+  drops every connection `zerocam` opens over the VPN.

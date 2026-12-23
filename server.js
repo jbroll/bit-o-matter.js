@@ -1,19 +1,23 @@
 #!/usr/bin/env node
 
+import os from "os";
 import { ensureDirs, loadDevices } from "./lib/store.js";
 import { getController } from "./lib/controller.js";
 import { createService } from "./lib/service.js";
 import { subscribeAll } from "./lib/subscriptions.js";
 import { pollTuyaOnce, startTuyaPoll } from "./lib/tuya-poll.js";
 import { startScheduler } from "./lib/scheduler.js";
+import { parseLinks } from "./lib/ui-page.js";
 
 const port = parseInt(process.env.PORT || "3000", 10);
 
 async function main() {
+  const name = process.env.SERVICE_NAME || os.hostname();
+  const links = parseLinks(process.env.SERVICE_LINKS);
   ensureDirs();
 
   const controller = await getController();
-  const svc = createService({ port, controller });
+  const svc = createService({ port, controller, name, links });
 
   const nameOf = (peerId) => Object.entries(loadDevices())
     .find(([, entry]) => entry.driver !== "tuya" && entry.id === peerId)?.[0];
