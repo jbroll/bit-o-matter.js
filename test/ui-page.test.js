@@ -19,6 +19,27 @@ describe("uiPageHtml", () => {
     assert.match(html, /entry\.jitterMinutes \? " ±"/);
     assert.match(html, /\/events/);
   });
+  it("labels schedule entries in the locale's time format", () => {
+    const source = uiPageHtml().match(/var DAY_LABELS = .*;|function (formatTime|entryLabel)\([\s\S]*?\n    \}/g).join("\n");
+    const label = (locale, entry) => {
+      class LocaleDate extends Date {
+        toLocaleTimeString(_, options) { return super.toLocaleTimeString(locale, options); }
+      }
+      return new Function("Date", `${source}\nreturn entryLabel;`)(LocaleDate)(entry).replace(/\u202f/g, " ");
+    };
+    const evening = { repeat: "daily", time: "22:58", action: "on" };
+    assert.equal(label("en-US", evening), "Daily 10:58 PM — on");
+    assert.equal(label("en-GB", evening), "Daily 22:58 — on");
+    assert.equal(
+      label("en-US", { repeat: "weekly", day: "mon", time: "07:05", action: "off", jitterMinutes: 15 }),
+      "Mon 7:05 AM ±15m — off",
+    );
+  });
+  it("offers edit and cancel for schedule entries", () => {
+    const html = uiPageHtml();
+    assert.match(html, /edit\.textContent = "Edit"/);
+    assert.match(html, /id="schedule-cancel"/);
+  });
   it("contains a rename form that calls the name route", () => {
     const html = uiPageHtml();
     assert.match(html, /id="rename-form"/);

@@ -98,7 +98,7 @@ The web UI page (`Content-Type: text/html`), headed by the service name with lin
 
 An eyeball button at the top right toggles whether hidden devices are shown. The filter is page state only: a reload starts with hidden devices hidden, and hiding affects display only, not scheduling.
 
-Clicking a device row opens a dialogue with its type, a name field with a Rename button, cached properties as read-only text, the same power button, a hidden toggle, and the device's schedule list with add and remove controls. A schedule entry has a daily or weekly repeat, a `HH:MM` time, an `on` or `off` action, and optional `jitterMinutes`. Editing an entry is remove-plus-add. Turning on `hidden` while hidden devices are not shown closes the dialogue and removes the row.
+Clicking a device row opens a dialogue with its type, a name field with a Rename button, cached properties as read-only text, the same power button, a hidden toggle, and the device's schedule list with add, edit, and remove controls. Times are listed in the browser's locale format, such as `10:58 PM`. A schedule entry has a daily or weekly repeat, a `HH:MM` time, an `on` or `off` action, and optional `jitterMinutes`. **Edit** loads an entry into the form, where **Save** replaces it in place and **Cancel** leaves it unchanged. Turning on `hidden` while hidden devices are not shown closes the dialogue and removes the row.
 
 #### `GET /info`
 
