@@ -9,7 +9,7 @@ Bit O Matter is a minimal, scriptable controller for Matter devices and Tuya Wi-
 - `bit` (`bit-o-matter.js`): CLI. Creates an ephemeral Matter controller per invocation. Tuya gangs need no controller and are driven straight over the LAN.
 - `bit-server` (`server.js`, `npm start`): persistent REST service. Holds one long-lived Matter controller (BLE off), subscribes to Matter devices, polls Tuya gangs every 5 seconds, and serves cached state over HTTP with an SSE stream. See `SERVICE.md` for the API.
 
-There is no build step, bundler, framework, or linter. Dependencies install with `npm install`. Tests run with `npm test` (`node --test test/*.test.js`, Node's built-in runner; 16 test files). A postinstall script (`postinstall.cjs`) patches matter.js for BLE scan compatibility and WiFi scan tolerance.
+There is no build step, bundler, framework, or linter. Dependencies install with `npm install`. Tests run with `npm test` (`node --test test/*.test.js`, Node's built-in runner; 17 test files). A postinstall script (`postinstall.cjs`) patches matter.js for BLE scan compatibility and WiFi scan tolerance.
 
 ## Running the CLI
 
@@ -85,6 +85,7 @@ The node-based API, not the legacy `CommissioningController` API.
 - **Service properties**: `PUT /things/:id/properties/:prop` with body `{"value": ...}`. Matter writers: `on` (OnOff) and `brightness` (LevelControl `moveToLevel`, 0-100 scaled by 2.54, no transition). Read-only from subscriptions: `hue`, `saturation`, `colorX`, `colorY`, `colorTemperature`. Tuya: `on` only, boolean coercion from `true/false/1/0/"true"/"false"`.
 - **Service rename**: `PUT /things/:id/name` with `{"value": "<new>"}` rewrites the registry key in place, moves `cache` and `lastCommand` entries, and broadcasts SSE `{thing, renamed}`. `409 conflict` on a taken name.
 - **Service location**: `GET /settings` returns the location and today's sun times as host-local `HH:MM`; `PUT /settings` sets or clears it. The page looks up zip codes and towns through Nominatim from the browser.
+- **Service order**: `PUT /things` with `{"order": [names]}` rewrites the key order of `devices.json`, which is the display order; unlisted devices go last.
 - **Service settings**: `PUT /things/:id/settings` writes `hidden` and/or `schedule` on the registry entry through `saveDevices()`; absent fields are unchanged, a body with neither writes nothing, and validation failures answer `400 invalid_input`.
 - **Scheduler**: `lib/scheduler.js` ticks every 15s against the re-read registry and fires due daily/weekly entries (host local time, at most once per occurrence, no catch-up, hidden devices included; `jitterMinutes` rolls the fired second in whole seconds deterministically within ±minutes, due for 60 seconds from it, and rolls may cross midnight with the nominal day governing weekday and occurrence) through `svc.applyProperty`, so cache, SSE, and `lastCommand` updates match an API write.
 - **Service actions**: `POST /things/:id/actions/:action` accepts `toggle` only. Toggle reads `on` from cache (unknown reads as off) and sends the opposite.

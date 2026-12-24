@@ -99,6 +99,8 @@ All responses are JSON except the HTML page at `GET /`. Errors use a uniform sha
 
 The web UI page (`Content-Type: text/html`), headed by the service name with links to the services in `SERVICE_LINKS`. It lists the registry devices, each with one power button that shows the cached `on` state (`on`, `off`, or `unknown` when nothing has been reported) and sends the opposite value when pressed. It subscribes to `/events` for live updates. An `unknown` device turns on when pressed.
 
+Drag the handle at the left of a row to move it, or focus the handle and press the up or down arrow key. The order is stored on the service, so every browser shows it after a reload. Hidden devices keep their places while they are not shown.
+
 An eyeball button at the top right toggles whether hidden devices are shown. The filter is page state only: a reload starts with hidden devices hidden, and hiding affects display only, not scheduling.
 
 Clicking a device row opens a dialogue with its type, a name field with a Rename button, cached properties as read-only text, the same power button, a hidden toggle, and the device's schedule list with add, edit, and remove controls. Times are listed in the browser's locale format, such as `10:58 PM`. A schedule entry has a daily or weekly repeat, a `HH:MM` time or a sunrise or sunset with an offset in minutes, an `on` or `off` action, and optional `jitterMinutes`. Sun entries show today's time before the random part, such as `Daily sunset −20m (4:12 PM) ±10m — on`. **Edit** loads an entry into the form, where **Save** replaces it in place and **Cancel** leaves it unchanged. Turning on `hidden` while hidden devices are not shown closes the dialogue and removes the row.
@@ -129,7 +131,7 @@ Service info. `service` is `SERVICE_NAME` or the hostname, and `links` is the pa
 
 #### `GET /things`
 
-List all paired devices and registered gangs. Tuya gangs report type `on/off switch`. Each thing carries its cached `properties` (`{}` when nothing has been reported) and `hidden` (boolean, default `false`). `schedule` is not included.
+List all paired devices and registered gangs. Tuya gangs report type `on/off switch`. Each thing carries its cached `properties` (`{}` when nothing has been reported) and `hidden` (boolean, default `false`). `schedule` is not included. The list is in registry order.
 
 ```json
 [
@@ -137,6 +139,10 @@ List all paired devices and registered gangs. Tuya gangs report type `on/off swi
   {"id": "lamp1", "type": "dimmable light", "properties": {}, "hidden": true}
 ]
 ```
+
+#### `PUT /things`
+
+Reorder the list with `{"order": ["plug2", "plug1"]}`. This rewrites the key order of `devices.json`; devices left out of `order` follow at the end. Returns `204 No Content`, or `400 invalid_input` when `order` is not a list of distinct thing names. JavaScript sorts digits-only names such as `12` ahead of all others, so those cannot be moved.
 
 #### `GET /things/:id`
 

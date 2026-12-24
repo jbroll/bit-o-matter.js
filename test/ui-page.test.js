@@ -83,6 +83,12 @@ describe("uiPageHtml", () => {
     assert.match(html, /<h1>&lt;b&gt;&amp;<\/h1>/);
     assert.match(html, /href="http:\/\/h\/\?a=&quot;&amp;b">&lt;i&gt;</);
   });
+  it("gives each device row a drag handle with arrow-key support", () => {
+    const html = uiPageHtml();
+    assert.match(html, /handle\.className = "handle"/);
+    assert.match(html, /"ArrowUp"/);
+    assert.match(html, /touch-action:none/);
+  });
   it("device rows are keyboard operable", () => {
     const html = uiPageHtml();
     assert.match(html, /var name = document\.createElement\("button"\)/);
