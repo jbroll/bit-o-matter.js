@@ -83,6 +83,12 @@ describe("uiPageHtml", () => {
     assert.match(html, /<h1>&lt;b&gt;&amp;<\/h1>/);
     assert.match(html, /href="http:\/\/h\/\?a=&quot;&amp;b">&lt;i&gt;</);
   });
+  it("offers a theme choice and takes every color from the theme variables", () => {
+    const html = uiPageHtml();
+    assert.match(html, /<select id="theme-select"/);
+    const rules = html.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/:root[^{]*\{[^}]*\}/g, "");
+    assert.doesNotMatch(rules, /#[0-9a-f]{3,6}\b(?=[;}])/i);
+  });
   it("gives each device row a drag handle with arrow-key support", () => {
     const html = uiPageHtml();
     assert.match(html, /handle\.className = "handle"/);

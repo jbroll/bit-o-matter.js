@@ -105,7 +105,7 @@ An eyeball button at the top right toggles whether hidden devices are shown. The
 
 Clicking a device row opens a dialogue with its type, a name field with a Rename button, cached properties as read-only text, the same power button, a hidden toggle, and the device's schedule list with add, edit, and remove controls. Times are listed in the browser's locale format, such as `10:58 PM`. A schedule entry has a daily or weekly repeat, a `HH:MM` time or a sunrise or sunset with an offset in minutes, an `on` or `off` action, and optional `jitterMinutes`. Sun entries show today's time before the random part, such as `Daily sunset −20m (4:12 PM) ±10m — on`. **Edit** loads an entry into the form, where **Save** replaces it in place and **Cancel** leaves it unchanged. Turning on `hidden` while hidden devices are not shown closes the dialogue and removes the row.
 
-The gear button opens Settings, which holds the location for sunrise and sunset. Search by US zip code or by town and pick a match, or type a latitude and longitude. The browser sends the search text to OpenStreetMap's Nominatim when Search is pressed, and the page contacts no other outside service. Sunrise and Sunset are disabled in the schedule form until a location is set.
+The gear button opens Settings. **Theme** is System (follow the device's light or dark setting), Light, or Dark, and is remembered per browser. Settings also holds the location for sunrise and sunset. Search by US zip code or by town and pick a match, or type a latitude and longitude. The browser sends the search text to OpenStreetMap's Nominatim when Search is pressed, and the page contacts no other outside service. Sunrise and Sunset are disabled in the schedule form until a location is set.
 
 #### `GET /settings`
 
