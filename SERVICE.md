@@ -46,8 +46,9 @@ The service has no authentication and binds all interfaces (`server.listen(port)
 | `server.js` | Entry point. Creates the persistent controller (BLE off), starts one Matter subscribe loop per peer, takes one Tuya poll, starts the scheduler, then listens. Handles shutdown. |
 | `lib/controller.js` | Lazy matter.js loader and controller factory, shared with the CLI. |
 | `lib/service.js` | HTTP routing, request handling, state cache, SSE event streaming, shared property-write path. |
-| `lib/ui-page.js` | Self-contained web UI page (`uiPageHtml()`): device list, on/off control, hidden-device eyeball, device dialogue, schedule editor. |
+| `lib/ui-page.js` | Self-contained web UI page (`uiPageHtml()`): device list, on/off control, hidden-device eyeball, settings dialogue, device dialogue, schedule editor. |
 | `lib/scheduler.js` | Schedule validation and the 15-second tick that fires due daily/weekly entries through the service write path. |
+| `lib/sun.js` | `sunTime()`: sunrise or sunset for a date and location, from the NOAA solar equations. |
 | `lib/subscriptions.js` | Keeps a subscription open to each paired Matter device, retrying with backoff. Maps cluster attributes to friendly property names. |
 | `lib/properties.js` | Maps property writes to Matter commands (e.g., `on` → OnOff cluster, `brightness` → LevelControl) and to Tuya DP writes. |
 | `lib/tuya.js` | Tuya LAN driver: protocol 3.4/3.5 framing, status query, DP set, `secret.env` parsing. |
@@ -82,7 +83,9 @@ Gangs expose `on` only: any other property name reads as `404` and writes as `40
 
 `lib/scheduler.js` runs in the service process, started beside the Tuya poll and stopped first during shutdown. Every 15 seconds it re-reads the registry and fires each due entry: a daily entry fires when its `HH:MM` equals the current local time, and a weekly entry fires when both its `HH:MM` and weekday match. Entries are evaluated in registry order, and each fires at most once per occurrence: repeated ticks within the same minute do not re-fire, while the next day (daily) or next week (weekly) fires again.
 
-An entry may carry `jitterMinutes` (integer minutes, 0-120). For such an entry the fired second is rolled in whole seconds within ±that range, derived deterministically per occurrence so ticks and restarts agree on the same second. The entry is due for 60 seconds from the rolled second. Rolls may cross midnight, with the nominal day governing the weekday match and the occurrence.
+An entry whose `time` is `sunrise` or `sunset` fires at that day's event for the stored location (see `PUT /settings`), shifted by its `offsetMinutes`. The time is recalculated for each date, and the location is re-read every tick. The entry does not fire while no location is set, or on a day when the sun does not rise or set there.
+
+An entry may carry `jitterMinutes` (integer minutes, 0-120). For such an entry the fired second is rolled in whole seconds within ±that range of its time, including any sun offset, derived deterministically per occurrence so ticks and restarts agree on the same second. The entry is due for 60 seconds from the rolled second. Rolls may cross midnight, with the nominal day governing the weekday match and the occurrence.
 
 Firing goes through the same `applyProperty` path as `PUT /things/:id/properties/:prop`: it sets `on` through `setProperty`, updates the cache and SSE, and records `lastCommand` so the 2-second Tuya-poll suppression applies as for an API write. Hidden devices fire normally; hiding is a display setting only. A tick with no due entries does nothing. An entry whose device is unreachable logs an error, leaves the cache unchanged, and does not stop other due entries in the same tick. A schedule that arrives in an invalid shape (hand-edited registry) is ignored, and a missed time is skipped: booting later does not catch up. There is no schedule state file.
 
@@ -98,7 +101,21 @@ The web UI page (`Content-Type: text/html`), headed by the service name with lin
 
 An eyeball button at the top right toggles whether hidden devices are shown. The filter is page state only: a reload starts with hidden devices hidden, and hiding affects display only, not scheduling.
 
-Clicking a device row opens a dialogue with its type, a name field with a Rename button, cached properties as read-only text, the same power button, a hidden toggle, and the device's schedule list with add, edit, and remove controls. Times are listed in the browser's locale format, such as `10:58 PM`. A schedule entry has a daily or weekly repeat, a `HH:MM` time, an `on` or `off` action, and optional `jitterMinutes`. **Edit** loads an entry into the form, where **Save** replaces it in place and **Cancel** leaves it unchanged. Turning on `hidden` while hidden devices are not shown closes the dialogue and removes the row.
+Clicking a device row opens a dialogue with its type, a name field with a Rename button, cached properties as read-only text, the same power button, a hidden toggle, and the device's schedule list with add, edit, and remove controls. Times are listed in the browser's locale format, such as `10:58 PM`. A schedule entry has a daily or weekly repeat, a `HH:MM` time or a sunrise or sunset with an offset in minutes, an `on` or `off` action, and optional `jitterMinutes`. Sun entries show today's time before the random part, such as `Daily sunset −20m (4:12 PM) ±10m — on`. **Edit** loads an entry into the form, where **Save** replaces it in place and **Cancel** leaves it unchanged. Turning on `hidden` while hidden devices are not shown closes the dialogue and removes the row.
+
+The gear button opens Settings, which holds the location for sunrise and sunset. Search by US zip code or by town and pick a match, or type a latitude and longitude. The browser sends the search text to OpenStreetMap's Nominatim when Search is pressed, and the page contacts no other outside service. Sunrise and Sunset are disabled in the schedule form until a location is set.
+
+#### `GET /settings`
+
+The stored location and today's sun times as host-local `HH:MM`. `location` is `null` when none is set. `sunrise` and `sunset` are `null` without a location or when the sun does not rise or set there today.
+
+```json
+{"location": {"lat": 40.75, "lon": -73.99, "label": "New York"}, "sun": {"sunrise": "07:17", "sunset": "16:33"}}
+```
+
+#### `PUT /settings`
+
+Set the location with `{"location": {"lat": 40.75, "lon": -73.99, "label": "New York"}}`, or clear it with `{"location": null}`. `label` is optional. Returns `204 No Content`, or `400 invalid_input` for a missing or non-numeric coordinate, `lat` outside ±90, `lon` outside ±180, or a non-string `label`. It takes effect without a restart.
 
 #### `GET /info`
 
@@ -163,13 +180,14 @@ Schedule entries:
 
 - Daily: `{repeat: "daily", time: "HH:MM", action: "on" | "off"}`, no `day` field. Fires every day at `time`.
 - Weekly: `{repeat: "weekly", day: "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun", time: "HH:MM", action: "on" | "off"}`. Fires on that weekday at `time`.
-- `time` is 24-hour, zero-padded, `00:00` to `23:59`, in the listener host's local time.
-- No two entries in one device's schedule may share the same `(repeat, day, time)` key, with `day` absent for daily entries.
+- `time` is 24-hour, zero-padded, `00:00` to `23:59`, in the listener host's local time. It may instead be `"sunrise"` or `"sunset"`, with optional `offsetMinutes` (integer, -180 to 180, negative for before). These are accepted without a location but do not fire until one is set.
+- `jitterMinutes` is optional (integer, 0-120).
+- No two entries in one device's schedule may share the same `(repeat, day, time, offsetMinutes)` key, with `day` absent for daily entries.
 
 | Status | Meaning |
 |--------|---------|
 | 204 | Settings stored (or no fields present, nothing written) |
-| 400 | Body is not an object, `hidden` is not a boolean, `schedule` is not an array, or an entry fails validation (unknown `repeat`, weekly missing/invalid `day`, daily carrying `day`, non-padded or out-of-range `time`, `action` other than `on`/`off`, duplicate `(repeat, day, time)` keys). Nothing is written. |
+| 400 | Body is not an object, `hidden` is not a boolean, `schedule` is not an array, or an entry fails validation (unknown `repeat`, weekly missing/invalid `day`, daily carrying `day`, non-padded or out-of-range `time`, `offsetMinutes` out of range or on a clock time, `action` other than `on`/`off`, duplicate `(repeat, day, time, offsetMinutes)` keys). Nothing is written. |
 | 404 | Unknown thing |
 
 #### `POST /things`
@@ -342,6 +360,7 @@ The service and CLI share `~/.matter-cli/`:
 |------|-------|---------|
 | `node0/` | matter.js | Fabric credentials, node state, cached attributes |
 | `devices.json` | CLI + service | Name → `{id, endpoint}` mapping (Matter) or `{driver, deviceId, ip, version, dp}` (Tuya), each optionally with `hidden` and `schedule` |
+| `settings.json` | service | Location for sunrise and sunset schedules |
 | `wifi.json` | CLI | Saved WiFi credentials for pairing |
 
 Tuya local keys never enter this directory. They live in a `secret.env` outside the checkout, pointed at by `TUYA_SECRETS` (`chmod 600`); without the variable the driver falls back to `secret.env` in the repo root.

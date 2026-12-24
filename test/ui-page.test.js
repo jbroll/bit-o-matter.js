@@ -20,12 +20,12 @@ describe("uiPageHtml", () => {
     assert.match(html, /\/events/);
   });
   it("labels schedule entries in the locale's time format", () => {
-    const source = uiPageHtml().match(/var DAY_LABELS = .*;|function (formatTime|entryLabel)\([\s\S]*?\n    \}/g).join("\n");
-    const label = (locale, entry) => {
+    const source = uiPageHtml().match(/var DAY_LABELS = .*;|function (formatTime|timeLabel|entryLabel)\([\s\S]*?\n    \}/g).join("\n");
+    const label = (locale, entry, site = { location: null, sun: {} }) => {
       class LocaleDate extends Date {
         toLocaleTimeString(_, options) { return super.toLocaleTimeString(locale, options); }
       }
-      return new Function("Date", `${source}\nreturn entryLabel;`)(LocaleDate)(entry).replace(/\u202f/g, " ");
+      return new Function("Date", "site", `${source}\nreturn entryLabel;`)(LocaleDate, site)(entry).replace(/\u202f/g, " ");
     };
     const evening = { repeat: "daily", time: "22:58", action: "on" };
     assert.equal(label("en-US", evening), "Daily 10:58 PM — on");
@@ -34,6 +34,21 @@ describe("uiPageHtml", () => {
       label("en-US", { repeat: "weekly", day: "mon", time: "07:05", action: "off", jitterMinutes: 15 }),
       "Mon 7:05 AM ±15m — off",
     );
+    const site = { location: {}, sun: { sunrise: "07:18", sunset: "16:32" } };
+    const sunset = { ...evening, time: "sunset", offsetMinutes: -20, jitterMinutes: 10 };
+    assert.equal(label("en-US", sunset, site), "Daily sunset −20m (4:12 PM) ±10m — on");
+    assert.equal(label("en-US", { ...evening, time: "sunrise" }, site), "Daily sunrise (7:18 AM) — on");
+    assert.equal(label("en-US", { ...evening, time: "sunrise", offsetMinutes: 5 }, site), "Daily sunrise +5m (7:23 AM) — on");
+    assert.equal(label("en-US", sunset), "Daily sunset −20m (no location) ±10m — on");
+    assert.equal(label("en-US", sunset, { location: {}, sun: { sunset: null } }), "Daily sunset −20m ±10m — on");
+  });
+  it("offers sun times and a location settings dialogue", () => {
+    const html = uiPageHtml();
+    assert.match(html, /<option value="sunset">/);
+    assert.match(html, /id="schedule-offset"/);
+    assert.match(html, /id="show-settings"/);
+    assert.match(html, /id="settings-dialog"/);
+    assert.match(html, /openstreetmap\.org\/copyright/);
   });
   it("offers edit and cancel for schedule entries", () => {
     const html = uiPageHtml();

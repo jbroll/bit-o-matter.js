@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import os from "os";
-import { ensureDirs, loadDevices } from "./lib/store.js";
+import { ensureDirs, loadDevices, loadLocation } from "./lib/store.js";
 import { getController } from "./lib/controller.js";
 import { createService } from "./lib/service.js";
 import { subscribeAll } from "./lib/subscriptions.js";
@@ -42,6 +42,7 @@ async function main() {
   const discovery = startTuyaDiscovery();
   const stopScheduler = startScheduler({
     getDevices: loadDevices,
+    getLocation: loadLocation,
     apply: async (thing, entry) => {
       await svc.applyProperty(thing, "on", entry.action === "on");
     },
