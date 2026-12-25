@@ -102,6 +102,18 @@ describe("uiPageHtml", () => {
     assert.match(html, /name\.textContent = t\.id/);
     assert.match(html, /name\.addEventListener\("click", function \(\) \{ openDialog\(t\.id\); \}\)/);
   });
+  it("shows a heartbeat dot right of the network name", () => {
+    const html = uiPageHtml({ name: "Home" });
+    assert.match(html, /<h1>Home<\/h1>\s*<span id="heartbeat"/);
+  });
+  it("marks the heartbeat fresh within five minutes and stale after", () => {
+    const html = uiPageHtml();
+    assert.match(html, /msg\.heartbeat/);
+    assert.match(html, /5 \* 60 \* 1000/);
+    assert.match(html, /heartbeatEl/);
+    assert.match(html, /fresh/);
+    assert.match(html, /stale/);
+  });
 });
 
 describe("parseLinks", () => {

@@ -585,6 +585,65 @@ describe("GET /events (SSE)", () => {
     assert.equal(received.length, 1);
     assert.deepEqual(received[0], { thing: "plug1", property: "on", value: false });
   });
+
+  it("sends a heartbeat immediately on connect", async () => {
+    const server = await svc.listen();
+    const addr = server.address();
+
+    const res = await fetch(`http://127.0.0.1:${addr.port}/events`);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    const deadline = Date.now() + 2000;
+    let event = null;
+    while (Date.now() < deadline && !event) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+      const lines = text.split("\n");
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) continue;
+        try {
+          const parsed = JSON.parse(line.slice(6));
+          if (parsed && typeof parsed.heartbeat === "number") event = parsed;
+        } catch { /* keep reading */ }
+      }
+    }
+    reader.cancel();
+    assert.ok(event, "should receive a heartbeat data event on connect");
+  });
+
+  it("pushes a periodic heartbeat", async () => {
+    const fast = createService({ port: 0, heartbeatMs: 30 });
+    const server = await fast.listen();
+    try {
+      const addr = server.address();
+      const res = await fetch(`http://127.0.0.1:${addr.port}/events`);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let text = "";
+      const seen = [];
+      const deadline = Date.now() + 2000;
+      while (Date.now() < deadline && seen.length < 2) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+        const lines = text.split("\n");
+        text = lines.pop();
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          try {
+            const parsed = JSON.parse(line.slice(6));
+            if (parsed && typeof parsed.heartbeat === "number") seen.push(parsed);
+          } catch { /* keep reading */ }
+        }
+      }
+      reader.cancel();
+      assert.ok(seen.length >= 2, `should push repeated heartbeats, got ${seen.length}`);
+    } finally {
+      await fast.close();
+    }
+  });
 });
 
 describe("invalid request bodies", () => {
