@@ -311,7 +311,7 @@ data: {"thing": "lamp1", "property": "brightness", "value": 80}
 data: {"heartbeat": 1735689600000}
 ```
 
-The service sends a heartbeat event at once on connect and then every 60 seconds, so a page with no device changes still sees traffic. The web UI shows the time of the last heartbeat beside the service name: green while it is under five minutes old, red once it is older.
+The service sends a heartbeat event at once on connect and then every 60 seconds, so a page with no device changes still sees traffic. The web UI shows the time of the last heartbeat beside the service name, rounded to the nearest minute: green while it is under five minutes old, red once it is older.
 
 JavaScript client:
 
